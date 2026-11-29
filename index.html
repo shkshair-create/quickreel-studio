@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickReel Studio - minutes mein video</title>
+  <meta name="description" content="Browser mein hi video banaiye. Koi app, koi AI, koi server nahi.">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>QuickReel Studio</h1>
+      <p class="sub">Script likhiye, scene chuniye, video download kariye. Sab aapke browser mein.</p>
+    </div>
+    <button type="button" id="uiToggle" class="ghost">Light / Dark</button>
+  </header>
+
+  <main class="layout">
+    <section class="panel preview-panel">
+      <div class="preview-wrap">
+        <canvas id="previewCanvas" width="540" height="960" aria-label="Video ka preview"></canvas>
+      </div>
+      <div class="transport">
+        <button type="button" id="playBtn" class="primary">Chalao (play)</button>
+        <span id="timeLabel" class="mono">0.0 / 0.0 s</span>
+      </div>
+      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Video mein kahan se dekhein">
+      <div id="msg" class="msg" role="status" aria-live="polite"></div>
+
+      <div class="project-fields">
+        <label class="field"><span>Video ka naam</span>
+          <input type="text" id="projName" maxlength="80" value="Meri video">
+        </label>
+        <label class="field"><span>Platform (kahan dalegi)</span>
+          <select id="platform"></select>
+        </label>
+        <label class="field"><span>Rang theme</span>
+          <select id="theme"></select>
+        </label>
+        <label class="check"><input type="checkbox" id="captions"> Captions (neeche likha hua text) dikhayein</label>
+      </div>
+    </section>
+
+    <div class="side">
+      <section class="panel">
+        <h2>1. Quick start (script se scenes)</h2>
+        <p class="hint">Har line ek scene banegi. <code># Title</code> bada title hai. <code>"quote" - kisi</code> quote layout hai. <code>10000+ label</code> counter hai. <code>Title | subtitle</code> title aur subtitle hai.</p>
+        <label class="field"><span>Script</span>
+          <textarea id="qsScript" rows="8"></textarea>
+        </label>
+        <div class="grid2">
+          <label class="field"><span>Text animation</span><select id="qsAnim"></select></label>
+          <label class="field"><span>Transition</span><select id="qsTrans"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="qsEndCard" checked> Aakhir mein end card lagayein</label>
+        <label class="field"><span>End card ka text</span>
+          <input type="text" id="qsEndText" value="Thanks for watching">
+        </label>
+        <label class="check"><input type="checkbox" id="qsCaptions"> Captions bhi banayein</label>
+        <p class="hint" id="qsEstimate"></p>
+        <div class="row">
+          <button type="button" id="qsBuild" class="primary">Naya banayein (purane hatakar)</button>
+          <button type="button" id="qsAppend" class="ghost">Aage jodein</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Sample projects</h2>
+        <p class="hint">Koi sample kholiye, phir uska text badal dijiye.</p>
+        <div class="row">
+          <select id="sampleSel" aria-label="Sample chuniye"></select>
+          <button type="button" id="sampleLoad" class="ghost">Kholiye</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>2. Scenes (timeline)</h2>
+        <p id="totalLabel" class="hint"></p>
+        <div id="sceneList" class="scene-list"></div>
+        <div class="row">
+          <select id="addLayout" aria-label="Naya scene ka layout"></select>
+          <button type="button" id="addScene" class="ghost">Scene jodein</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>3. Scene ka editor</h2>
+        <p id="sceneNone" class="hint">Pehle koi scene chuniye.</p>
+        <div id="sceneForm" class="scene-form" hidden></div>
+        <button type="button" id="sceneShow" class="ghost">Is scene ka preview dekhein</button>
+      </section>
+
+      <section class="panel">
+        <h2>4. Photo aur video upload</h2>
+        <p class="hint">Aapki file sirf aapke browser mein rahegi. Kahin upload nahi hogi.</p>
+        <label class="file-btn">Photo ya video chuniye
+          <input type="file" id="mediaFiles" accept="image/*,video/*" multiple>
+        </label>
+        <div id="mediaList"></div>
+      </section>
+
+      <section class="panel">
+        <h2>5. Music aur voice-over</h2>
+        <label class="file-btn">Music file chuniye (mp3, m4a, wav)
+          <input type="file" id="musicFile" accept="audio/*">
+        </label>
+        <p id="musicInfo" class="hint"></p>
+        <label class="field"><span>Music ki awaaz</span>
+          <input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.5" disabled>
+        </label>
+        <span id="musicVolOut" class="mono"></span>
+        <label class="check"><input type="checkbox" id="musicLoop" checked disabled> Music dobara chalaiye (loop)</label>
+        <button type="button" id="musicRemove" class="ghost" disabled>Music hatayein</button>
+
+        <hr>
+        <button type="button" id="voiceBtn" class="ghost">Awaaz record karein</button>
+        <p class="hint">Mic ki ijaazat chahiye. Record shuru karke bolein, phir rokein.</p>
+        <label class="field"><span>Voice-over kitne second baad shuru ho (seconds)</span>
+          <input type="number" id="voiceOffset" min="0" max="600" step="0.5" value="0">
+        </label>
+        <p id="voiceInfo" class="hint"></p>
+        <button type="button" id="voiceRemove" class="ghost" disabled>Voice-over hatayein</button>
+      </section>
+
+      <section class="panel">
+        <h2>6. Save aur load</h2>
+        <div class="row">
+          <button type="button" id="saveFile" class="ghost">Project file save karein</button>
+          <label class="file-btn small">Project file kholiye
+            <input type="file" id="loadFile" accept=".json,application/json">
+          </label>
+        </div>
+        <div class="row">
+          <button type="button" id="saveLocal" class="ghost">Browser mein save karein</button>
+          <button type="button" id="restoreLocal" class="ghost">Browser wala project wapas laayein</button>
+        </div>
+      </section>
+
+      <section class="panel export-panel">
+        <h2>7. Video banayein</h2>
+        <p class="hint">Video asli samay (real time) mein banti hai, isliye jitni lambi video, utna wait. Screen band na karein aur is tab ko khula rakhein.</p>
+        <div class="row">
+          <button type="button" id="exportBtn" class="primary">Video banayein</button>
+          <button type="button" id="exportStop" class="ghost" disabled>Ruk jaayein</button>
+        </div>
+        <div id="exportProgressWrap" hidden>
+          <progress id="exportProgress" max="1" value="0"></progress>
+          <p id="exportStatus" class="hint"></p>
+        </div>
+        <div id="exportResult"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <p>Yeh site GitHub Pages par chalti hai. Koi login, koi AI, koi server nahi.</p>
+  </footer>
+
+  <script src="js/core.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
