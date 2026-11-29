@@ -9,6 +9,9 @@
   <script src="../js/core.js"></script>
   <script src="../js/render.js"></script>
   <script src="../js/export.js"></script>
+  <script src="../js/mp4.js"></script>
+  <script src="../js/beat.js"></script>
+  <script src="../js/export-fast.js"></script>
   <script>
     (function () {
       var out = [];
@@ -47,16 +50,21 @@
         log("MediaRecorder=" + (typeof window.MediaRecorder) + " captureStream=" + (typeof canvas.captureStream));
         log("mime=" + (QR.pickMime() || "(none)"));
 
-        // Short two-scene project so the export path runs in real time.
+        log("WebCodecs=" + QR.webcodecsAvailable() + " mp4=" + (QR.mp4 ? "yes" : "no") + " beat=" + (QR.detectBeats ? "yes" : "no"));
+        var beatCheck = QR.detectBeats(new Float32Array(44100 * 2), 44100);
+        log("beat silence beats=" + beatCheck.beats.length);
+
+        // Short two-scene project so the export path runs (WebCodecs when available, real-time recorder otherwise).
         var short = QR.newProject("Smoke", "sq", QR.THEMES[0].id);
         short.scenes = [
           QR.newScene("big", { title: "Smoke test", duration: 1.5 }),
           QR.newScene("big", { title: "Second scene", duration: 1.5 })
         ];
         var syncCalls = 0;
-        var ctl = QR.exportVideo({
+        var ctl = QR.exportFast({
           project: short,
           media: {},
+          quality: "low",
           syncMedia: function () { syncCalls += 1; },
           onStatus: function (s) { log("status: " + s); },
           onProgress: function () {},
@@ -73,11 +81,11 @@
         log("export started, cancelled=" + ctl.cancelled);
         setTimeout(function () {
           if (!document.getElementById("smoke-result")) {
-            log("export still running after 15s, cancelling");
+            log("export still running after 120s, cancelling");
             ctl.cancel();
             setTimeout(finish, 3000);
           }
-        }, 15000);
+        }, 120000);
       } catch (e) {
         log("SMOKE ERROR: " + (e && e.message ? e.message : e));
         finish();
