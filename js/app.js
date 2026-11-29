@@ -197,7 +197,30 @@
     ctx.setTransform(pw / d.w, 0, 0, ph / d.h, 0, 0);
     QR.renderFrame(ctx, p, state.t, { media: state.media });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if ($("safeZone") && $("safeZone").checked) drawSafeZones(ctx, d, pw, ph);
+    else if ($("safeZoneLabel")) $("safeZoneLabel").textContent = "";
     updateTimeLabels();
+  }
+
+  // Preview-only guide. The blocked heights (top, bottom in px on a 1920 tall frame) are UNVERIFIED
+  // values from a search snippet, not from each platform's creator page. They are not drawn into the export.
+  var SAFE_ZONES = [
+    { name: "TikTok (anumaan)", top: 220, bottom: 480 },
+    { name: "Reels (anumaan)", top: 220, bottom: 450 },
+    { name: "Shorts (anumaan)", top: 150, bottom: 400 }
+  ];
+
+  function drawSafeZones(ctx, d, pw, ph) {
+    if (d.h <= d.w) return; // only for tall (9:16) frames
+    var z = SAFE_ZONES[clamp(Number($("safeZoneKind").value) || 0, 0, SAFE_ZONES.length - 1)];
+    var k = ph / d.h;
+    ctx.save();
+    ctx.fillStyle = "rgba(255, 60, 60, 0.18)";
+    ctx.fillRect(0, 0, pw, z.top * k);
+    ctx.fillRect(0, ph - z.bottom * k, pw, z.bottom * k);
+    ctx.restore();
+    var label = $("safeZoneLabel");
+    if (label) label.textContent = z.name + ": upar " + z.top + " px, neeche " + z.bottom + " px ruk kar dekhiye. Yeh values abhi check nahi hui hain.";
   }
 
   function updateTimeLabels() {
@@ -595,6 +618,9 @@
     QR.TRANSITIONS.forEach(function (t) { if (t.id !== "none") trans.appendChild(new Option(t.name, t.id)); });
     var add = $("addLayout");
     QR.LAYOUTS.forEach(function (l) { add.appendChild(new Option(l.name, l.id)); });
+    var q = $("exportQuality");
+    Object.keys(QR.QUALITY).forEach(function (k) { q.appendChild(new Option(QR.QUALITY[k].label, k)); });
+    q.value = "high";
   }
 
   function bindProjectFields() {
@@ -910,9 +936,10 @@
     $("exportProgressWrap").hidden = false;
     clearEl($("exportResult"));
     requestWakeLock();
-    var ctl = QR.exportVideo({
+    var ctl = QR.exportFast({
       project: p,
       media: state.media,
+      quality: $("exportQuality").value,
       syncMedia: function (t) { syncMedia(t, true); },
       onStatus: function (text) { $("exportStatus").textContent = text; },
       onProgress: function (fraction, t, total) {
@@ -932,6 +959,44 @@
       }
     });
     if (state.exporting) state.exportCtl = ctl;
+  }
+
+  // ---------- beat-based scene timing (v2) ----------
+
+  // Decodes the music once, finds beats, and sets each scene's length to the gap to the next cut point.
+  function beatTimeScenes() {
+    var cfg = state.project.music;
+    var m = cfg && state.media[cfg.mediaId];
+    if (!m || !m.blob) { msg("Pehle music file chuniye, phir beat se scene baantiye.", "err"); return; }
+    if (!state.project.scenes.length) { msg(QR.MSG.noScene, "err"); return; }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { msg("Is browser mein beat pehchan nahi hoti. Scene ka time haath se badal dijiye.", "err"); return; }
+    msg("Music ke beat dhoondh raha hoon...", "ok");
+    var ctx = new AC();
+    m.blob.arrayBuffer().then(function (data) {
+      return new Promise(function (resolve, reject) {
+        var r = ctx.decodeAudioData(data, resolve, reject);
+        if (r && r.then) r.then(resolve, reject);
+      });
+    }).then(function (buf) {
+      var samples = buf.getChannelData(0);
+      var res = QR.detectBeats(samples, buf.sampleRate);
+      var cuts = QR.beatCutPoints(res.beats, 1.0);
+      var scenes = state.project.scenes;
+      if (cuts.length < 2) { msg("Is music mein saaf beat nahi mile. Scene ka time haath se badal dijiye.", "err"); return; }
+      // Scene i starts at cut i; the last scene keeps its own length.
+      var used = Math.min(scenes.length, cuts.length);
+      for (var i = 0; i < used - 1; i++) {
+        scenes[i].duration = Math.max(0.5, Math.min(60, Math.round((cuts[i + 1] - cuts[i]) * 100) / 100));
+      }
+      markChanged();
+      state.sel = clamp(state.sel, 0, scenes.length - 1);
+      msg("Beat se " + used + " scene ka time set ho gaya" + (res.bpm ? " (lagbhag " + res.bpm + " BPM)" : "") + ". Ab preview dekhiye.", "ok");
+    }).catch(function () {
+      msg("Music ki file padh nahi paaya. Dusri file try kariye.", "err");
+    }).then(function () {
+      if (ctx.close) ctx.close().catch(noop);
+    });
   }
 
   // ---------- startup ----------
@@ -996,6 +1061,9 @@
       }
       markChanged();
     });
+    $("beatTime").addEventListener("click", beatTimeScenes);
+    $("safeZone").addEventListener("change", drawPreview);
+    $("safeZoneKind").addEventListener("change", drawPreview);
     $("voiceBtn").addEventListener("click", toggleVoice);
     $("voiceOffset").addEventListener("change", function () {
       if (!state.project.voice) return;
