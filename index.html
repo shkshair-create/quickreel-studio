@@ -39,6 +39,15 @@
           <select id="theme"></select>
         </label>
         <label class="check"><input type="checkbox" id="captions"> Captions (neeche likha hua text) dikhayein</label>
+        <label class="check"><input type="checkbox" id="safeZone"> Safe zone dikhayein (sirf preview mein)</label>
+        <label class="field"><span>Safe zone kis platform ka</span>
+          <select id="safeZoneKind" aria-label="Safe zone ka platform">
+            <option value="0">TikTok</option>
+            <option value="1">Reels</option>
+            <option value="2">Shorts</option>
+          </select>
+        </label>
+        <p id="safeZoneLabel" class="hint"></p>
       </div>
     </section>
 
@@ -112,6 +121,8 @@
         <span id="musicVolOut" class="mono"></span>
         <label class="check"><input type="checkbox" id="musicLoop" checked disabled> Music dobara chalaiye (loop)</label>
         <button type="button" id="musicRemove" class="ghost" disabled>Music hatayein</button>
+        <button type="button" id="beatTime" class="ghost">Music ke beat par scenes baantein</button>
+        <p class="hint">Music ke beat dhoondh kar har scene ka time unke beech set karta hai. Baad mein haath se badal sakte hain.</p>
 
         <hr>
         <button type="button" id="voiceBtn" class="ghost">Awaaz record karein</button>
@@ -139,7 +150,10 @@
 
       <section class="panel export-panel">
         <h2>7. Video banayein</h2>
-        <p class="hint">Video asli samay (real time) mein banti hai, isliye jitni lambi video, utna wait. Screen band na karein aur is tab ko khula rakhein.</p>
+        <p class="hint">Video frame-by-frame banti hai, asli samay se tez. Lambi video mein thoda wait lagega. Screen band na karein aur is tab ko khula rakhein.</p>
+        <label class="field"><span>Quality</span>
+          <select id="exportQuality" aria-label="Video ki quality"></select>
+        </label>
         <div class="row">
           <button type="button" id="exportBtn" class="primary">Video banayein</button>
           <button type="button" id="exportStop" class="ghost" disabled>Ruk jaayein</button>
@@ -160,6 +174,9 @@
   <script src="js/core.js"></script>
   <script src="js/render.js"></script>
   <script src="js/export.js"></script>
+  <script src="js/mp4.js"></script>
+  <script src="js/beat.js"></script>
+  <script src="js/export-fast.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
