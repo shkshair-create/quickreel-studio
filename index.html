@@ -39,6 +39,27 @@
           <select id="theme"></select>
         </label>
         <label class="check"><input type="checkbox" id="captions"> Captions (neeche likha hua text) dikhayein</label>
+        <label class="field"><span>Caption ka style</span>
+          <select id="captionStyle"></select>
+        </label>
+        <p class="hint">Karaoke style mein har shabd pe rang badalta hai. Caption neeche ke safe area mein rehte hain (andaaze se, platform ki asli maap nahi).</p>
+        <h3 class="sub">Brand kit</h3>
+        <label class="field"><span>Font</span>
+          <select id="brandFont"></select>
+        </label>
+        <label class="check"><input type="checkbox" id="brandUsed"> Apna rang use karein (khali = theme ka rang)</label>
+        <div class="row">
+          <label class="field"><span>Accent rang</span><input type="color" id="brandAccent" value="#ff5a5f"></label>
+          <label class="field"><span>Text rang</span><input type="color" id="brandFg" value="#ffffff"></label>
+        </div>
+        <h3 class="sub">Overlay</h3>
+        <label class="check"><input type="checkbox" id="ovProgress"> Neeche progress bar dikhayein</label>
+        <label class="field"><span>Shape</span>
+          <select id="ovShape"></select>
+        </label>
+        <label class="field"><span>Watermark (naam, top par, khali = nahi)</span>
+          <input type="text" id="ovWatermark" maxlength="60">
+        </label>
         <label class="check"><input type="checkbox" id="safeZone"> Safe zone dikhayein (sirf preview mein)</label>
         <label class="field"><span>Safe zone kis platform ka</span>
           <select id="safeZoneKind" aria-label="Safe zone ka platform">
@@ -86,7 +107,18 @@
       <section class="panel">
         <h2>2. Scenes (timeline)</h2>
         <p id="totalLabel" class="hint"></p>
+        <div class="row">
+          <button type="button" id="undoBtn" class="ghost">Wapas (Ctrl+Z)</button>
+          <button type="button" id="redoBtn" class="ghost">Aage (Ctrl+Shift+Z)</button>
+        </div>
+        <p class="hint">Shortcut: Space = chalao/rokein, Ctrl+D = scene copy, Alt+Upar/Neeche = scene ka kram badlein. Scene ko Upar/Neeche button se bhi badal sakte hain.</p>
         <div id="sceneList" class="scene-list"></div>
+        <h3 class="sub">Template gallery</h3>
+        <p class="hint">Quick start ki script se ek tap mein scenes bharein. Pehle script likhiye, phir template chuniye.</p>
+        <div class="row">
+          <select id="tplSel" aria-label="Template chuniye"></select>
+          <button type="button" id="tplApply" class="ghost">Template lagayein</button>
+        </div>
         <div class="row">
           <select id="addLayout" aria-label="Naya scene ka layout"></select>
           <button type="button" id="addScene" class="ghost">Scene jodein</button>
@@ -163,6 +195,18 @@
           <p id="exportStatus" class="hint"></p>
         </div>
         <div id="exportResult"></div>
+        <h3 class="sub">Sab sizes ek saath</h3>
+        <p class="hint">Jo sizes chunenge, woh ek ke baad ek banengi, har ek ki alag MP4 download ke liye.</p>
+        <label class="check"><input type="checkbox" class="batch-size" value="shorts" checked> 9:16 (Reels, Shorts)</label>
+        <label class="check"><input type="checkbox" class="batch-size" value="yt" checked> 16:9 (YouTube)</label>
+        <label class="check"><input type="checkbox" class="batch-size" value="square" checked> 1:1 (square)</label>
+        <label class="check"><input type="checkbox" class="batch-size" value="insta45" checked> 4:5 (feed)</label>
+        <button type="button" id="batchBtn" class="primary">Sab sizes banayein</button>
+        <div id="batchWrap" hidden>
+          <progress id="batchProgress" max="1" value="0"></progress>
+          <p id="batchStatus" class="hint"></p>
+        </div>
+        <div id="batchResult"></div>
       </section>
     </div>
   </main>
@@ -172,6 +216,10 @@
   </footer>
 
   <script src="js/core.js"></script>
+  <script src="js/captions.js"></script>
+  <script src="js/templates.js"></script>
+  <script src="js/batch.js"></script>
+  <script src="js/history.js"></script>
   <script src="js/render.js"></script>
   <script src="js/export.js"></script>
   <script src="js/mp4.js"></script>
