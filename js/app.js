@@ -68,6 +68,8 @@
     { key: "duration", label: "Kitne second (seconds)", type: "number", min: 0.5, max: 60, step: 0.5 },
     { key: "anim", label: "Text animation", type: "select", options: QR.ANIMS },
     { key: "transition", label: "Pichhle scene se transition", type: "select", options: QR.TRANSITIONS },
+    { key: "motion", label: "Photo ki harkat (Ken Burns)", type: "select", options: QR.MOTIONS },
+    { key: "lower", label: "Neeche ka naam patti (lower third, khali = nahi)", type: "text" },
     { key: "bgType", label: "Background", type: "select", options: [
       { id: "gradient", name: "Gradient (theme ke rang)" },
       { id: "color", name: "Ek rang" },
@@ -335,6 +337,7 @@
   // ---------- project changes ----------
 
   function markChanged() {
+    if (!state.restoring) QR.history.record(state.hist, state.project, Date.now());
     scheduleAutosave();
     renderSceneList();
     renderSceneForm();
@@ -353,6 +356,7 @@
 
   function applyProject(project) {
     state.project = project;
+    QR.history.reset(state.hist, project);
     state.sel = project.scenes.length ? 0 : -1;
     state.t = 0;
     renderAll();
@@ -364,6 +368,14 @@
     $("platform").value = p.platform;
     $("theme").value = p.theme;
     $("captions").checked = !!p.captions;
+    $("captionStyle").value = p.captionStyle || "boxed";
+    $("brandFont").value = p.brand.font || "auto";
+    $("brandAccent").value = p.brand.accent || "#ff5a5f";
+    $("brandFg").value = p.brand.fg || "#ffffff";
+    $("brandUsed").checked = !!(p.brand.accent || p.brand.fg);
+    $("ovProgress").checked = !!p.overlays.progress;
+    $("ovWatermark").value = p.overlays.watermark || "";
+    $("ovShape").value = p.overlays.shape || "none";
     markChanged();
     if (state.sel >= 0) state.t = QR.timeline(p).items[state.sel].start;
     requestDraw();
@@ -618,6 +630,14 @@
     QR.TRANSITIONS.forEach(function (t) { if (t.id !== "none") trans.appendChild(new Option(t.name, t.id)); });
     var add = $("addLayout");
     QR.LAYOUTS.forEach(function (l) { add.appendChild(new Option(l.name, l.id)); });
+    var tpl = $("tplSel");
+    QR.templates.list().forEach(function (t) { tpl.appendChild(new Option(t.name, t.id)); });
+    var cs = $("captionStyle");
+    QR.CAPTION_STYLES.forEach(function (c) { cs.appendChild(new Option(c.name, c.id)); });
+    var bf = $("brandFont");
+    QR.FONT_CHOICES.forEach(function (f) { bf.appendChild(new Option(f.name, f.id)); });
+    var sh = $("ovShape");
+    QR.SHAPES.forEach(function (x) { sh.appendChild(new Option(x.name, x.id)); });
     var q = $("exportQuality");
     Object.keys(QR.QUALITY).forEach(function (k) { q.appendChild(new Option(QR.QUALITY[k].label, k)); });
     q.value = "high";
@@ -643,6 +663,33 @@
       state.project.captions = $("captions").checked;
       $("qsCaptions").checked = state.project.captions;
       markChanged();
+    });
+    $("captionStyle").addEventListener("change", function () {
+      state.project.captionStyle = $("captionStyle").value;
+      markChanged();
+    });
+    ["brandFont", "brandAccent", "brandFg", "brandUsed"].forEach(function (id) {
+      $(id).addEventListener("change", function () {
+        var b = state.project.brand;
+        b.font = $("brandFont").value;
+        var on = $("brandUsed").checked;
+        b.accent = on ? $("brandAccent").value : "";
+        b.fg = on ? $("brandFg").value : "";
+        markChanged();
+      });
+    });
+    $("ovProgress").addEventListener("change", function () {
+      state.project.overlays.progress = $("ovProgress").checked;
+      markChanged();
+    });
+    $("ovShape").addEventListener("change", function () {
+      state.project.overlays.shape = $("ovShape").value;
+      markChanged();
+    });
+    $("ovWatermark").addEventListener("input", function () {
+      state.project.overlays.watermark = $("ovWatermark").value.slice(0, 60);
+      scheduleAutosave();
+      requestDraw();
     });
   }
 
@@ -999,6 +1046,137 @@
     });
   }
 
+
+  // ---------- undo / redo (v3) ----------
+
+  function undoEdit(dir) {
+    if (state.exporting) return;
+    var snap = dir < 0 ? QR.history.undo(state.hist) : QR.history.redo(state.hist);
+    if (!snap) { msg(dir < 0 ? "Wapas karne ke liye kuch nahi bacha." : "Aage karne ke liye kuch nahi bacha.", "ok"); return; }
+    if (state.playing) setPlaying(false);
+    state.restoring = true;
+    state.project = snap;
+    state.sel = snap.scenes.length ? clamp(state.sel, 0, snap.scenes.length - 1) : -1;
+    renderAll();
+    state.restoring = false;
+    msg(dir < 0 ? "Ek badlaav wapas liya." : "Badlaav phir se laaga diya.", "ok");
+  }
+
+  // ---------- templates (v3) ----------
+
+  function applyTemplate() {
+    var id = $("tplSel").value;
+    var lines = QR.scriptLines($("qsScript").value);
+    var specs = QR.templates.build(id, lines);
+    if (!specs.length) return;
+    if (state.project.scenes.length && !window.confirm("Abhi ke scenes hat jaayenge. Template lagayein?")) return;
+    var scenes = specs.map(function (spec, i) {
+      var extra = {};
+      Object.keys(spec).forEach(function (k) { if (k !== "layout") extra[k] = spec[k]; });
+      extra.duration = QR.estimateSeconds(spec.title || spec.body || spec.caption || "");
+      extra.transition = i === 0 ? "none" : "fade";
+      extra.anim = i % 2 ? "slide" : "fade";
+      return QR.newScene(spec.layout || "big", extra);
+    });
+    state.project.scenes = scenes;
+    state.sel = 0;
+    markChanged();
+    msg("Template laga diya: " + scenes.length + " scene. Ab har scene dekh kar badlein.", "ok");
+  }
+
+  // ---------- batch export (v3) ----------
+
+  function batchIds() {
+    var ids = [];
+    document.querySelectorAll(".batch-size").forEach(function (c) { if (c.checked) ids.push(c.value); });
+    return ids;
+  }
+
+  function startBatch() {
+    if (state.exporting) return;
+    if (!state.project.scenes.length) { msg(QR.MSG.noScene, "err"); return; }
+    var jobs = QR.batch.plan(state.project, batchIds());
+    if (!jobs.length) { msg("Kam se kam ek size chuniye.", "err"); return; }
+    if (state.playing) setPlaying(false);
+    state.exporting = true;
+    state.batchAborted = false;
+    $("batchBtn").disabled = true;
+    $("exportBtn").disabled = true;
+    $("exportStop").disabled = false;
+    clearEl($("batchResult"));
+    $("batchWrap").hidden = false;
+    requestWakeLock();
+    runBatchJob(jobs, 0);
+  }
+
+  function runBatchJob(jobs, i) {
+    if (state.batchAborted) return batchFinish("Ruk gaya. Jo sizes ban chuke the, unke download neeche hain.");
+    if (i >= jobs.length) return batchFinish("Sab sizes ban gaye.");
+    var job = jobs[i];
+    $("batchProgress").value = QR.batch.progress(i + 1, jobs.length, 0).overall / 100;
+    $("batchStatus").textContent = job.label + ": " + QR.batch.progress(i + 1, jobs.length, 0).text;
+    state.exportCtl = QR.exportFast({
+      project: job.project,
+      media: state.media,
+      quality: $("exportQuality").value,
+      syncMedia: function (t) { syncMedia(t, true); },
+      onStatus: function (text) { $("batchStatus").textContent = job.label + ": " + text; },
+      onProgress: function (fraction) {
+        var pr = QR.batch.progress(i + 1, jobs.length, fraction);
+        $("batchProgress").value = pr.overall / 100;
+        $("batchStatus").textContent = job.label + " - " + pr.text;
+      },
+      onDone: function (blob, ext, notes) {
+        var name = ext === "mp4" ? job.file : job.file.replace(/\.mp4$/, "." + ext);
+        var url = URL.createObjectURL(blob);
+        var a = el("a", "btn primary", "Download: " + job.label + " (" + ext.toUpperCase() + ")");
+        a.href = url;
+        a.download = name;
+        $("batchResult").appendChild(a);
+        (notes || []).forEach(function (n) { $("batchResult").appendChild(el("p", "hint", n)); });
+        runBatchJob(jobs, i + 1);
+      },
+      onError: function (text) {
+        msg(text, "err");
+        batchFinish("Ek size nahi ban paaya. Baaki sizes ke liye dobara chalaiye.");
+      }
+    });
+  }
+
+  function batchFinish(text) {
+    state.exporting = false;
+    state.exportCtl = null;
+    releaseWakeLock();
+    $("batchBtn").disabled = false;
+    $("exportBtn").disabled = false;
+    $("exportStop").disabled = true;
+    $("batchStatus").textContent = text;
+    $("batchProgress").value = 1;
+    syncMedia(state.t, false);
+  }
+
+  // ---------- keyboard shortcuts (v3) ----------
+
+  function typingTarget(e) {
+    var t = e.target;
+    return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+  }
+
+  function onKey(e) {
+    var mod = e.ctrlKey || e.metaKey;
+    var key = String(e.key || "").toLowerCase();
+    if (mod && key === "z" && !typingTarget(e)) { e.preventDefault(); undoEdit(e.shiftKey ? 1 : -1); return; }
+    if (mod && key === "y" && !typingTarget(e)) { e.preventDefault(); undoEdit(1); return; }
+    if (typingTarget(e)) return;
+    if (mod && key === "d") { e.preventDefault(); if (state.sel >= 0) duplicateScene(state.sel); return; }
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      if (state.sel >= 0) moveScene(state.sel, e.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
+    if (e.key === " " && !mod) { e.preventDefault(); setPlaying(!state.playing); }
+  }
+
   // ---------- startup ----------
 
   function applyUiMode(mode) {
@@ -1006,6 +1184,11 @@
   }
 
   function bindEvents() {
+    $("tplApply").addEventListener("click", applyTemplate);
+    $("undoBtn").addEventListener("click", function () { undoEdit(-1); });
+    $("redoBtn").addEventListener("click", function () { undoEdit(1); });
+    $("batchBtn").addEventListener("click", startBatch);
+    document.addEventListener("keydown", onKey);
     $("playBtn").addEventListener("click", function () { setPlaying(!state.playing); });
     $("scrub").addEventListener("input", function () {
       if (state.playing) setPlaying(false);
@@ -1098,6 +1281,7 @@
     $("exportBtn").addEventListener("click", startExport);
     $("exportStop").addEventListener("click", function () {
       if (state.exportCtl) {
+        state.batchAborted = true;
         state.exportCtl.cancel();
         $("exportStop").disabled = true;
         $("exportStatus").textContent = "Ruk raha hoon, jo ban chuka hai wo save hoga...";
@@ -1112,6 +1296,8 @@
   }
 
   function init() {
+    state.hist = QR.history.create({ limit: 60, coalesceMs: 800 });
+    state.restoring = false;
     fillProjectSelects();
     buildSceneForm();
     bindProjectFields();
@@ -1125,6 +1311,7 @@
     var restored = restoreLocal(true);
     if (restored) {
       state.project = restored;
+      QR.history.reset(state.hist, restored);
       $("qsScript").value = SAMPLES[0].script;
       state.sel = restored.scenes.length ? 0 : -1;
       renderAll();
@@ -1132,6 +1319,7 @@
     } else {
       $("qsScript").value = SAMPLES[0].script;
       state.project = QR.projectFromSample(SAMPLES[0]);
+      QR.history.reset(state.hist, state.project);
       state.sel = 0;
       renderAll();
     }
