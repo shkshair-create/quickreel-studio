@@ -1,0 +1,501 @@
+/* QuickReel Studio - canvas renderer. Draws one frame of the project at time t (seconds).
+   Used by both the live preview and the video export, so what you see is what gets recorded. */
+(function (root) {
+  "use strict";
+
+  var QR = root.QR;
+  var fitCache = {};
+  var fitCacheSize = 0;
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  function easeOut(x) {
+    x = clamp(x, 0, 1);
+    return 1 - Math.pow(1 - x, 3);
+  }
+
+  function easeOutBack(x) {
+    x = clamp(x, 0, 1);
+    var c1 = 1.70158;
+    var c3 = c1 + 1;
+    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+  }
+
+  function fontString(size, weight, italic) {
+    return (italic ? "italic " : "") + (weight || 700) + " " + Math.max(8, Math.round(size)) + "px " + QR.FONT_STACK;
+  }
+
+  // Greedy word wrap. Words are split on spaces, so Devanagari text wraps at word boundaries too.
+  function wrapParagraph(ctx, text, maxW) {
+    var words = String(text).split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    var lines = [];
+    var cur = "";
+    words.forEach(function (w) {
+      var test = cur ? cur + " " + w : w;
+      if (cur && ctx.measureText(test).width > maxW) {
+        lines.push(cur);
+        cur = w;
+      } else {
+        cur = test;
+      }
+    });
+    lines.push(cur);
+    return lines;
+  }
+
+  function wrapAll(ctx, text, maxW) {
+    var out = [];
+    String(text || "").split("\n").forEach(function (p) {
+      wrapParagraph(ctx, p, maxW).forEach(function (l) { out.push(l); });
+    });
+    return out;
+  }
+
+  // Largest size between o.start and o.min at which the wrapped text fits in maxW x maxH.
+  function fitText(ctx, text, o) {
+    var key = [text, Math.round(o.maxW), Math.round(o.maxH), Math.round(o.start), Math.round(o.min), o.weight, o.lh, o.italic ? 1 : 0].join("|");
+    if (fitCache[key]) return fitCache[key];
+    var size = o.start;
+    var lines = [];
+    for (;;) {
+      ctx.font = fontString(size, o.weight, o.italic);
+      lines = wrapAll(ctx, text, o.maxW);
+      var h = lines.length * size * o.lh;
+      if (h <= o.maxH || size <= o.min) break;
+      size = Math.max(o.min, size - Math.max(2, size * 0.04));
+    }
+    var result = { size: size, lines: lines, height: lines.length * size * o.lh };
+    if (fitCacheSize > 400) { fitCache = {}; fitCacheSize = 0; }
+    fitCache[key] = result;
+    fitCacheSize += 1;
+    return result;
+  }
+
+  // Draws wrapped lines with the chosen text animation. lt is the scene's local time in seconds.
+  function drawBlock(ctx, lines, o) {
+    var size = o.size;
+    var lineH = size * o.lh;
+    var blockH = lines.length * lineH;
+    var anim = o.anim || "fade";
+    var total = 0;
+    lines.forEach(function (l) { total += l.length; });
+
+    ctx.save();
+    ctx.font = fontString(size, o.weight, o.italic);
+    ctx.fillStyle = o.color;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+
+    var p = clamp(o.lt / 0.6, 0, 1);
+    var e = easeOut(p);
+    if (anim === "fade") {
+      ctx.globalAlpha = e;
+    } else if (anim === "slide") {
+      ctx.globalAlpha = e;
+      ctx.translate((1 - e) * o.W * 0.15, 0);
+    } else if (anim === "pop") {
+      var cy = o.top + blockH / 2;
+      ctx.globalAlpha = clamp(p * 2.5, 0, 1);
+      ctx.translate(o.cx, cy);
+      ctx.scale(easeOutBack(p), easeOutBack(p));
+      ctx.translate(-o.cx, -cy);
+    }
+
+    var typeDur = Math.min(3, Math.max(0.8, total * 0.04));
+    var shown = anim === "typewriter" ? Math.floor(total * clamp(o.lt / typeDur, 0, 1)) : total;
+    var consumed = 0;
+    var wordIndex = 0;
+
+    lines.forEach(function (line, i) {
+      var y = o.top + (i + 0.5) * lineH;
+      var w = ctx.measureText(line).width;
+      var x0 = o.align === "left" ? o.x : o.cx - w / 2;
+      if (anim === "typewriter") {
+        var take = clamp(shown - consumed, 0, line.length);
+        consumed += line.length;
+        if (take > 0) ctx.fillText(line.substring(0, take), x0, y);
+      } else if (anim === "word") {
+        var prefix = "";
+        line.split(" ").forEach(function (word) {
+          var appear = clamp((o.lt - wordIndex * 0.28) / 0.25, 0, 1);
+          if (appear > 0) {
+            ctx.globalAlpha = appear;
+            ctx.fillText(word, x0 + ctx.measureText(prefix).width, y);
+          }
+          prefix += word + " ";
+          wordIndex += 1;
+        });
+      } else {
+        ctx.fillText(line, x0, y);
+      }
+    });
+    ctx.restore();
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function coverDraw(ctx, src, sw, sh, x, y, w, h, zoom) {
+    var s = Math.max(w / sw, h / sh) * (zoom || 1);
+    var dw = sw * s;
+    var dh = sh * s;
+    ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+  }
+
+  // Returns the drawable source for a media entry, or null if it is not ready yet.
+  function readySource(m) {
+    if (!m || !m.el) return null;
+    if (m.kind === "image" && m.el.complete && m.el.naturalWidth) {
+      return { el: m.el, w: m.el.naturalWidth, h: m.el.naturalHeight };
+    }
+    if (m.kind === "video" && m.el.readyState >= 2 && m.el.videoWidth) {
+      return { el: m.el, w: m.el.videoWidth, h: m.el.videoHeight };
+    }
+    return null;
+  }
+
+  function drawBackground(ctx, W, H, scene, index, theme, env) {
+    if (scene.bgType === "media") {
+      var src = readySource(env.media[scene.mediaId]);
+      if (src) {
+        coverDraw(ctx, src.el, src.w, src.h, 0, 0, W, H);
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+        ctx.fillRect(0, 0, W, H);
+        return;
+      }
+    }
+    if (scene.bgType === "color") {
+      ctx.fillStyle = scene.bg1 || theme.bg1;
+      ctx.fillRect(0, 0, W, H);
+      return;
+    }
+    var c1 = scene.bg1 || theme.bg1;
+    var c2 = scene.bg2 || theme.bg2;
+    if (!scene.bg1 && index % 2 === 1) {
+      var tmp = c1;
+      c1 = c2;
+      c2 = tmp;
+    }
+    var g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, c1);
+    g.addColorStop(1, c2);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function formatNumber(n) {
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  function drawAccentBar(ctx, W, H, mn, theme, lt, y) {
+    var p = easeOut(clamp(lt / 0.8, 0, 1));
+    var w = W * 0.12 * p;
+    ctx.fillStyle = theme.accent;
+    ctx.fillRect(W / 2 - w / 2, y, w, Math.max(4, mn * 0.012));
+  }
+
+  function drawLayout(ctx, W, H, scene, lt, theme, env) {
+    var mn = Math.min(W, H);
+    var maxW = W * 0.84;
+    var anim = scene.anim || "fade";
+    var layout = scene.layout;
+    var common = { W: W, cx: W / 2, lt: lt, anim: anim, align: "center", color: theme.fg };
+
+    function centred(text, o) {
+      var f = fitText(ctx, text, o);
+      var blockH = f.lines.length * f.size * o.lh;
+      return { f: f, blockH: blockH };
+    }
+
+    if (layout === "big") {
+      var big = centred(scene.title || " ", { maxW: maxW, maxH: H * 0.6, start: mn * 0.16, min: mn * 0.05, weight: 800, lh: 1.15 });
+      var topBig = H / 2 - big.blockH / 2;
+      drawBlock(ctx, big.f.lines, QR.merge(common, { top: topBig, size: big.f.size, lh: 1.15, weight: 800 }));
+      drawAccentBar(ctx, W, H, mn, theme, lt, topBig + big.blockH + mn * 0.03);
+      return;
+    }
+
+    if (layout === "title-sub") {
+      var t1 = centred(scene.title || " ", { maxW: maxW, maxH: H * 0.42, start: mn * 0.13, min: mn * 0.05, weight: 800, lh: 1.15 });
+      var hasSub = !!scene.subtitle;
+      var s1 = fitText(ctx, scene.subtitle || " ", { maxW: maxW, maxH: H * 0.25, start: t1.f.size * 0.5, min: mn * 0.03, weight: 500, lh: 1.3 });
+      var subH = hasSub ? s1.lines.length * s1.size * 1.3 : 0;
+      var gap = hasSub ? mn * 0.03 : 0;
+      var top1 = (H - (t1.blockH + gap + subH)) / 2;
+      drawBlock(ctx, t1.f.lines, QR.merge(common, { top: top1, size: t1.f.size, lh: 1.15, weight: 800 }));
+      if (hasSub) {
+        drawBlock(ctx, s1.lines, QR.merge(common, { top: top1 + t1.blockH + gap, size: s1.size, lh: 1.3, weight: 500, color: theme.accent, lt: lt - 0.25 }));
+      }
+      return;
+    }
+
+    if (layout === "photo") {
+      var boxX = W * 0.07;
+      var boxY = H * 0.06;
+      var boxW = W * 0.86;
+      var boxH = H * 0.64;
+      var reveal = easeOut(clamp(lt / 0.6, 0, 1));
+      var src = readySource(env.media[scene.mediaId]);
+      ctx.save();
+      roundRectPath(ctx, boxX, boxY, boxW, boxH, mn * 0.03);
+      ctx.fillStyle = theme.bg2;
+      ctx.globalAlpha = reveal;
+      ctx.fill();
+      ctx.clip();
+      if (src) {
+        ctx.globalAlpha = reveal;
+        coverDraw(ctx, src.el, src.w, src.h, boxX, boxY, boxW, boxH, 1 + 0.06 * (1 - reveal));
+      } else {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = theme.fg;
+        ctx.font = fontString(mn * 0.05, 600);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Photo yahan aayegi", W / 2, boxY + boxH / 2);
+      }
+      ctx.restore();
+      if (scene.title) {
+        var cap = centred(scene.title, { maxW: maxW, maxH: H * 0.2, start: mn * 0.07, min: mn * 0.035, weight: 700, lh: 1.2 });
+        drawBlock(ctx, cap.f.lines, QR.merge(common, { top: boxY + boxH + mn * 0.04, size: cap.f.size, lh: 1.2, weight: 700 }));
+      }
+      return;
+    }
+
+    if (layout === "quote") {
+      var q = centred(scene.title || " ", { maxW: maxW * 0.92, maxH: H * 0.5, start: mn * 0.095, min: mn * 0.04, weight: 600, lh: 1.3, italic: true });
+      var markSize = mn * 0.22;
+      var topQ = H / 2 - q.blockH / 2;
+      ctx.save();
+      ctx.font = fontString(markSize, 800);
+      ctx.fillStyle = theme.accent;
+      ctx.globalAlpha = 0.85;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText("“", W / 2, topQ - markSize * 0.15);
+      ctx.restore();
+      drawBlock(ctx, q.f.lines, QR.merge(common, { top: topQ, size: q.f.size, lh: 1.3, weight: 600, italic: true }));
+      if (scene.subtitle) {
+        var a = fitText(ctx, "— " + scene.subtitle, { maxW: maxW, maxH: H * 0.12, start: mn * 0.045, min: mn * 0.025, weight: 600, lh: 1.3 });
+        drawBlock(ctx, a.lines, QR.merge(common, { top: topQ + q.blockH + mn * 0.04, size: a.size, lh: 1.3, weight: 600, color: theme.accent, lt: lt - 0.3 }));
+      }
+      return;
+    }
+
+    if (layout === "list") {
+      var items = String(scene.body || "").split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
+      var tl = fitText(ctx, scene.title || " ", { maxW: maxW, maxH: H * 0.2, start: mn * 0.1, min: mn * 0.05, weight: 800, lh: 1.15 });
+      var titleBlock = tl.lines.length * tl.size * 1.15;
+      var topL = H * 0.1;
+      drawBlock(ctx, tl.lines, QR.merge(common, { top: topL, size: tl.size, lh: 1.15, weight: 800 }));
+
+      var listTop = topL + titleBlock + mn * 0.06;
+      var availH = H - listTop - H * 0.07;
+      var size = mn * 0.075;
+      var layoutLines = [];
+      var indentFor = function (sz) { return sz * 1.1; };
+      for (;;) {
+        ctx.font = fontString(size, 500);
+        var ind = indentFor(size);
+        layoutLines = items.map(function (it) { return wrapAll(ctx, it, maxW - ind); });
+        var needH = 0;
+        layoutLines.forEach(function (ls) { needH += ls.length * size * 1.3 + size * 0.5; });
+        if (needH <= availH || size <= mn * 0.03) break;
+        size -= Math.max(1, size * 0.05);
+      }
+      var x = W * 0.1;
+      var y = listTop;
+      layoutLines.forEach(function (ls, idx) {
+        var appear = easeOut(clamp((lt - idx * 0.35) / 0.4, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = appear;
+        ctx.font = fontString(size, 500);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = theme.accent;
+        ctx.beginPath();
+        ctx.arc(x + size * 0.3, y + size * 0.65, size * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = theme.fg;
+        ls.forEach(function (line, li) {
+          ctx.fillText(line, x + indentFor(size), y + (li + 0.5) * size * 1.3);
+        });
+        ctx.restore();
+        y += ls.length * size * 1.3 + size * 0.5;
+      });
+      return;
+    }
+
+    if (layout === "counter") {
+      var m = String(scene.number || "0").match(/^\s*([\d,.]+)\s*(.*)$/);
+      var target = m ? Math.round(Number(m[1].replace(/,/g, "")) || 0) : 0;
+      var suffix = m ? m[2] : "";
+      var value = Math.round(target * easeOut(clamp(lt / 1.8, 0, 1)));
+      var numText = formatNumber(value) + suffix;
+      var nf = fitText(ctx, numText, { maxW: maxW, maxH: H * 0.4, start: mn * 0.3, min: mn * 0.08, weight: 800, lh: 1.1 });
+      var nBlock = nf.lines.length * nf.size * 1.1;
+      var topN = H / 2 - nBlock / 2 - (scene.title ? mn * 0.08 : 0);
+      drawBlock(ctx, nf.lines, QR.merge(common, { top: topN, size: nf.size, lh: 1.1, weight: 800, anim: "fade" }));
+      if (scene.title) {
+        var lab = centred(scene.title, { maxW: maxW, maxH: H * 0.2, start: mn * 0.065, min: mn * 0.035, weight: 600, lh: 1.2 });
+        drawBlock(ctx, lab.f.lines, QR.merge(common, { top: topN + nBlock + mn * 0.03, size: lab.f.size, lh: 1.2, weight: 600, color: theme.accent, lt: lt - 0.2 }));
+      }
+      return;
+    }
+
+    if (layout === "end") {
+      var et = centred(scene.title || " ", { maxW: maxW, maxH: H * 0.3, start: mn * 0.12, min: mn * 0.05, weight: 800, lh: 1.15 });
+      var hasS = !!scene.subtitle;
+      var es = hasS ? fitText(ctx, scene.subtitle, { maxW: maxW, maxH: H * 0.15, start: mn * 0.05, min: mn * 0.03, weight: 500, lh: 1.3 }) : null;
+      var esH = hasS ? es.lines.length * es.size * 1.3 : 0;
+      var hasB = !!scene.body;
+      var eb = hasB ? fitText(ctx, scene.body, { maxW: maxW, maxH: H * 0.15, start: mn * 0.035, min: mn * 0.025, weight: 400, lh: 1.3 }) : null;
+      var ebH = hasB ? eb.lines.length * eb.size * 1.3 : 0;
+      var totalH = et.blockH + (hasS ? mn * 0.03 + esH : 0) + (hasB ? mn * 0.04 + ebH : 0);
+      var topE = (H - totalH) / 2;
+      drawBlock(ctx, et.f.lines, QR.merge(common, { top: topE, size: et.f.size, lh: 1.15, weight: 800 }));
+      drawAccentBar(ctx, W, H, mn, theme, lt, topE + et.blockH + mn * 0.02);
+      var nextY = topE + et.blockH + mn * 0.06;
+      if (hasS) {
+        drawBlock(ctx, es.lines, QR.merge(common, { top: nextY, size: es.size, lh: 1.3, weight: 500, color: theme.accent, lt: lt - 0.2 }));
+        nextY += esH + mn * 0.03;
+      }
+      if (hasB) {
+        drawBlock(ctx, eb.lines, QR.merge(common, { top: nextY, size: eb.size, lh: 1.3, weight: 400, lt: lt - 0.4 }));
+      }
+    }
+  }
+
+  function drawCaption(ctx, W, H, text, theme) {
+    var mn = Math.min(W, H);
+    var maxW = W * 0.84;
+    var f = fitText(ctx, text, { maxW: maxW - mn * 0.04, maxH: H * 0.12, start: mn * 0.05, min: mn * 0.028, weight: 600, lh: 1.25 });
+    var pad = f.size * 0.5;
+    var boxH = f.lines.length * f.size * 1.25 + pad * 2;
+    var widest = 0;
+    ctx.font = fontString(f.size, 600);
+    f.lines.forEach(function (l) { widest = Math.max(widest, ctx.measureText(l).width); });
+    var boxW = Math.min(maxW, widest + pad * 2);
+    var boxX = W / 2 - boxW / 2;
+    var boxY = H * 0.92 - boxH;
+    ctx.save();
+    roundRectPath(ctx, boxX, boxY, boxW, boxH, pad * 0.6);
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fill();
+    ctx.restore();
+    drawBlock(ctx, f.lines, { cx: W / 2, top: boxY + pad, size: f.size, lh: 1.25, weight: 600, color: "#ffffff", lt: 99, anim: "fade", W: W, align: "center" });
+  }
+
+  function drawScene(ctx, project, theme, scene, index, lt, env) {
+    var d = QR.dims(project);
+    ctx.save();
+    drawBackground(ctx, d.w, d.h, scene, index, theme, env);
+    drawLayout(ctx, d.w, d.h, scene, lt, theme, env);
+    if (project.captions && scene.caption && scene.layout !== "end") {
+      drawCaption(ctx, d.w, d.h, scene.caption, theme);
+    }
+    ctx.restore();
+  }
+
+  // Draws the whole project at time t. ctx must already be scaled to the project size (preview) or full size (export).
+  // env: { media: { id: { kind, el } } }
+  QR.renderFrame = function (ctx, project, t, env) {
+    var d = QR.dims(project);
+    var theme = QR.themeById(project.theme);
+    var tl = QR.timeline(project);
+    env = env || { media: {} };
+    ctx.save();
+    ctx.imageSmoothingQuality = "high";
+    if (!tl.items.length) {
+      ctx.fillStyle = theme.bg1;
+      ctx.fillRect(0, 0, d.w, d.h);
+      ctx.fillStyle = theme.fg;
+      ctx.font = fontString(Math.min(d.w, d.h) * 0.05, 600);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Pehle scene add karein", d.w / 2, d.h / 2);
+      ctx.restore();
+      return;
+    }
+    var idx = QR.findAt(tl, t);
+    var item = tl.items[idx];
+    var lt = clamp(t - item.start, 0, item.dur);
+    var tr = Math.min(QR.TRANSITION_SECONDS, item.dur * 0.5);
+    var trType = item.scene.transition || "none";
+    var W = d.w;
+    var H = d.h;
+
+    if (idx > 0 && trType !== "none" && lt < tr) {
+      var prev = tl.items[idx - 1];
+      var p = easeOut(lt / tr);
+      var prevIndex = prev.index;
+      if (trType === "slide") {
+        ctx.save();
+        ctx.translate(-p * W, 0);
+        drawScene(ctx, project, theme, prev.scene, prevIndex, prev.dur, env);
+        ctx.restore();
+        ctx.save();
+        ctx.translate((1 - p) * W, 0);
+        drawScene(ctx, project, theme, item.scene, idx, lt, env);
+        ctx.restore();
+      } else if (trType === "zoom") {
+        drawScene(ctx, project, theme, prev.scene, prevIndex, prev.dur, env);
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(0.6 + 0.4 * p, 0.6 + 0.4 * p);
+        ctx.translate(-W / 2, -H / 2);
+        drawScene(ctx, project, theme, item.scene, idx, lt, env);
+        ctx.restore();
+      } else if (trType === "wipe") {
+        drawScene(ctx, project, theme, prev.scene, prevIndex, prev.dur, env);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, W * clamp((lt / tr), 0, 1), H);
+        ctx.clip();
+        drawScene(ctx, project, theme, item.scene, idx, lt, env);
+        ctx.restore();
+      } else {
+        drawScene(ctx, project, theme, prev.scene, prevIndex, prev.dur, env);
+        ctx.save();
+        ctx.globalAlpha = p;
+        drawScene(ctx, project, theme, item.scene, idx, lt, env);
+        ctx.restore();
+      }
+    } else {
+      drawScene(ctx, project, theme, item.scene, idx, lt, env);
+    }
+    ctx.restore();
+  };
+
+  // Which scene(s) are on screen at t, with their local times. Used to keep video clips in step.
+  QR.activeAt = function (project, t) {
+    var tl = QR.timeline(project);
+    var idx = QR.findAt(tl, t);
+    if (idx < 0) return [];
+    var out = [{ scene: tl.items[idx].scene, lt: clamp(t - tl.items[idx].start, 0, tl.items[idx].dur) }];
+    var tr = Math.min(QR.TRANSITION_SECONDS, tl.items[idx].dur * 0.5);
+    var lt0 = t - tl.items[idx].start;
+    if (idx > 0 && lt0 < tr) out.push({ scene: tl.items[idx - 1].scene, lt: tl.items[idx - 1].dur });
+    return out;
+  };
+
+  QR.merge = function (a, b) {
+    var out = {};
+    var k;
+    for (k in a) { if (Object.prototype.hasOwnProperty.call(a, k)) out[k] = a[k]; }
+    for (k in b) { if (Object.prototype.hasOwnProperty.call(b, k)) out[k] = b[k]; }
+    return out;
+  };
+
+  QR.fontString = fontString;
+  QR.clamp = clamp;
+})(typeof window !== "undefined" ? window : globalThis);
