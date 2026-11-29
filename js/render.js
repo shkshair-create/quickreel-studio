@@ -21,8 +21,31 @@
     return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
   }
 
+  // Font stack for the frame being drawn (set from the brand kit in renderFrame).
+  var activeStack = null;
+  // Motion (Ken Burns) state for the scene being drawn: { zoom, dx, dy } or null.
+  var motionNow = null;
+
   function fontString(size, weight, italic) {
-    return (italic ? "italic " : "") + (weight || 700) + " " + Math.max(8, Math.round(size)) + "px " + QR.FONT_STACK;
+    return (italic ? "italic " : "") + (weight || 700) + " " + Math.max(8, Math.round(size)) + "px " + (activeStack || QR.FONT_STACK);
+  }
+
+  // Ken Burns preset at scene progress p (0..1). Returns zoom and pan offsets as fractions of the frame.
+  QR.motionAt = function (id, p) {
+    p = clamp(p, 0, 1);
+    if (id === "zoom-in") return { zoom: 1 + 0.12 * p, dx: 0, dy: 0 };
+    if (id === "zoom-out") return { zoom: 1.12 - 0.12 * p, dx: 0, dy: 0 };
+    if (id === "pan-left") return { zoom: 1.12, dx: 0.06 * (1 - 2 * p), dy: 0 };
+    if (id === "pan-right") return { zoom: 1.12, dx: -0.06 * (1 - 2 * p), dy: 0 };
+    return null;
+  };
+
+  // Brand kit: accent and text colours override the theme when set.
+  function brandTheme(project) {
+    var t = QR.themeById(project.theme);
+    var b = project.brand || {};
+    if (!b.accent && !b.fg) return t;
+    return QR.merge(t, { accent: b.accent || t.accent, fg: b.fg || t.fg });
   }
 
   // Greedy word wrap. Words are split on spaces, so Devanagari text wraps at word boundaries too.
@@ -54,7 +77,7 @@
 
   // Largest size between o.start and o.min at which the wrapped text fits in maxW x maxH.
   function fitText(ctx, text, o) {
-    var key = [text, Math.round(o.maxW), Math.round(o.maxH), Math.round(o.start), Math.round(o.min), o.weight, o.lh, o.italic ? 1 : 0].join("|");
+    var key = [text, Math.round(o.maxW), Math.round(o.maxH), Math.round(o.start), Math.round(o.min), o.weight, o.lh, o.italic ? 1 : 0, activeStack || ""].join("|");
     if (fitCache[key]) return fitCache[key];
     var size = o.start;
     var lines = [];
@@ -94,6 +117,12 @@
     } else if (anim === "slide") {
       ctx.globalAlpha = e;
       ctx.translate((1 - e) * o.W * 0.15, 0);
+    } else if (anim === "rise") {
+      ctx.globalAlpha = e;
+      ctx.translate(0, (1 - e) * o.W * 0.06);
+    } else if (anim === "drop") {
+      ctx.globalAlpha = e;
+      ctx.translate(0, -(1 - e) * o.W * 0.06);
     } else if (anim === "pop") {
       var cy = o.top + blockH / 2;
       ctx.globalAlpha = clamp(p * 2.5, 0, 1);
@@ -145,10 +174,11 @@
   }
 
   function coverDraw(ctx, src, sw, sh, x, y, w, h, zoom) {
-    var s = Math.max(w / sw, h / sh) * (zoom || 1);
+    var m = motionNow || { zoom: 1, dx: 0, dy: 0 };
+    var s = Math.max(w / sw, h / sh) * (zoom || 1) * m.zoom;
     var dw = sw * s;
     var dh = sh * s;
-    ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.drawImage(src, x + (w - dw) / 2 + m.dx * w, y + (h - dh) / 2 + m.dy * h, dw, dh);
   }
 
   // Returns the drawable source for a media entry, or null if it is not ready yet.
@@ -374,9 +404,59 @@
     }
   }
 
-  function drawCaption(ctx, W, H, text, theme) {
+  // Caption looks: "boxed" (dark box), "minimal" (plain text with outline), "karaoke" (bold, current word in accent colour).
+  // Position uses the safe-area estimates from QR.captions.
+  function drawCaption(ctx, W, H, text, theme, style, lt, dur) {
     var mn = Math.min(W, H);
     var maxW = W * 0.84;
+    var sa = QR.captions ? QR.captions.safeArea(W, H) : { bottom: H * 0.08 };
+    var baseY = H - sa.bottom;
+    var mode = style || "boxed";
+    if (mode === "karaoke") {
+      var groups = QR.captions ? QR.captions.wordGroups(text, 0, dur || 1, 3) : [];
+      var act = QR.captions ? QR.captions.activeAt(groups, clamp(lt, 0, dur || 1)) : null;
+      var words = act ? groups[act.group].words : [];
+      if (!words.length) return;
+      var kSize = mn * 0.055;
+      ctx.save();
+      ctx.font = fontString(kSize, 800);
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      var gap = kSize * 0.25;
+      var total = 0;
+      var widths = words.map(function (w) { var x = ctx.measureText(w.text).width; total += x; return x; });
+      total += gap * (words.length - 1);
+      var x0 = W / 2 - total / 2;
+      var yK = baseY - kSize * 0.8;
+      var cx = x0;
+      words.forEach(function (w, i) {
+        ctx.lineWidth = kSize * 0.14;
+        ctx.strokeStyle = "rgba(0,0,0,0.85)";
+        ctx.strokeText(w.text, cx, yK);
+        ctx.fillStyle = i === act.word ? (theme.accent || "#ffd54a") : "#ffffff";
+        ctx.fillText(w.text, cx, yK);
+        cx += widths[i] + gap;
+      });
+      ctx.restore();
+      return;
+    }
+    if (mode === "minimal") {
+      var mf = fitText(ctx, text, { maxW: maxW, maxH: H * 0.12, start: mn * 0.05, min: mn * 0.028, weight: 700, lh: 1.25 });
+      ctx.save();
+      ctx.font = fontString(mf.size, 700);
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "center";
+      ctx.lineWidth = mf.size * 0.16;
+      ctx.strokeStyle = "rgba(0,0,0,0.75)";
+      mf.lines.forEach(function (l, i) {
+        var y = baseY - (mf.lines.length - i - 0.5) * mf.size * 1.25;
+        ctx.strokeText(l, W / 2, y);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(l, W / 2, y);
+      });
+      ctx.restore();
+      return;
+    }
     var f = fitText(ctx, text, { maxW: maxW - mn * 0.04, maxH: H * 0.12, start: mn * 0.05, min: mn * 0.028, weight: 600, lh: 1.25 });
     var pad = f.size * 0.5;
     var boxH = f.lines.length * f.size * 1.25 + pad * 2;
@@ -385,7 +465,7 @@
     f.lines.forEach(function (l) { widest = Math.max(widest, ctx.measureText(l).width); });
     var boxW = Math.min(maxW, widest + pad * 2);
     var boxX = W / 2 - boxW / 2;
-    var boxY = H * 0.92 - boxH;
+    var boxY = baseY - boxH;
     ctx.save();
     roundRectPath(ctx, boxX, boxY, boxW, boxH, pad * 0.6);
     ctx.fillStyle = "rgba(0,0,0,0.6)";
@@ -394,14 +474,76 @@
     drawBlock(ctx, f.lines, { cx: W / 2, top: boxY + pad, size: f.size, lh: 1.25, weight: 600, color: "#ffffff", lt: 99, anim: "fade", W: W, align: "center" });
   }
 
+  // Lower third: a coloured bar with a name line, slides in over the first 0.5 s.
+  function drawLowerThird(ctx, W, H, text, theme, lt) {
+    var mn = Math.min(W, H);
+    var p = easeOut(clamp(lt / 0.5, 0, 1));
+    var h = mn * 0.11;
+    var y = H * 0.7;
+    ctx.save();
+    ctx.globalAlpha = p;
+    ctx.translate((1 - p) * -W * 0.3, 0);
+    ctx.fillStyle = theme.accent;
+    ctx.fillRect(0, y, W * 0.62, h);
+    ctx.fillStyle = theme.bg1;
+    ctx.font = fontString(h * 0.4, 700);
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillText(text, W * 0.05, y + h / 2);
+    ctx.restore();
+  }
+
+  // Overlays: progress bar along the bottom, watermark text at the top, plus a shape (bar or frame).
+  function drawOverlays(ctx, W, H, project, theme, env) {
+    var o = project.overlays || {};
+    var mn = Math.min(W, H);
+    var sa = QR.captions ? QR.captions.safeArea(W, H) : { top: H * 0.06 };
+    if (o.shape === "frame") {
+      ctx.save();
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = mn * 0.006;
+      ctx.strokeRect(mn * 0.03, mn * 0.03, W - mn * 0.06, H - mn * 0.06);
+      ctx.restore();
+    } else if (o.shape === "bar") {
+      ctx.save();
+      ctx.fillStyle = theme.accent;
+      ctx.fillRect(W * 0.05, sa.top * 0.5, W * 0.18, Math.max(6, mn * 0.012));
+      ctx.restore();
+    }
+    if (o.watermark) {
+      ctx.save();
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = theme.fg;
+      ctx.font = fontString(mn * 0.032, 600);
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(o.watermark, W * 0.95, Math.max(sa.top * 0.5, mn * 0.04) + mn * 0.02);
+      ctx.restore();
+    }
+    if (o.progress) {
+      var f = clamp(env && env.progress ? env.progress : 0, 0, 1);
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.25)";
+      ctx.fillRect(0, H - mn * 0.012, W, mn * 0.012);
+      ctx.fillStyle = theme.accent;
+      ctx.fillRect(0, H - mn * 0.012, W * f, mn * 0.012);
+      ctx.restore();
+    }
+  }
+
   function drawScene(ctx, project, theme, scene, index, lt, env) {
     var d = QR.dims(project);
+    var dur = scene.duration || 1;
+    motionNow = QR.motionAt(scene.motion, lt / dur);
     ctx.save();
     drawBackground(ctx, d.w, d.h, scene, index, theme, env);
     drawLayout(ctx, d.w, d.h, scene, lt, theme, env);
+    motionNow = null;
+    if (scene.lower) drawLowerThird(ctx, d.w, d.h, scene.lower, theme, lt);
     if (project.captions && scene.caption && scene.layout !== "end") {
-      drawCaption(ctx, d.w, d.h, scene.caption, theme);
+      drawCaption(ctx, d.w, d.h, scene.caption, theme, project.captionStyle, lt, dur);
     }
+    drawOverlays(ctx, d.w, d.h, project, theme, env);
     ctx.restore();
   }
 
@@ -409,9 +551,11 @@
   // env: { media: { id: { kind, el } } }
   QR.renderFrame = function (ctx, project, t, env) {
     var d = QR.dims(project);
-    var theme = QR.themeById(project.theme);
+    var theme = brandTheme(project);
     var tl = QR.timeline(project);
     env = env || { media: {} };
+    activeStack = QR.fontStackFor(project);
+    env.progress = tl.total ? clamp(t / tl.total, 0, 1) : 0;
     ctx.save();
     ctx.imageSmoothingQuality = "high";
     if (!tl.items.length) {
@@ -453,6 +597,23 @@
         ctx.translate(W / 2, H / 2);
         ctx.scale(0.6 + 0.4 * p, 0.6 + 0.4 * p);
         ctx.translate(-W / 2, -H / 2);
+        drawScene(ctx, project, theme, item.scene, idx, lt, env);
+        ctx.restore();
+      } else if (trType === "slide-up") {
+        ctx.save();
+        ctx.translate(0, -(1 - p) * H);
+        drawScene(ctx, project, theme, item.scene, idx, lt, env);
+        ctx.restore();
+        ctx.save();
+        ctx.translate(0, -p * H);
+        drawScene(ctx, project, theme, prev.scene, prevIndex, prev.dur, env);
+        ctx.restore();
+      } else if (trType === "iris") {
+        drawScene(ctx, project, theme, prev.scene, prevIndex, prev.dur, env);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(W / 2, H / 2, p * Math.sqrt(W * W + H * H) / 2, 0, Math.PI * 2);
+        ctx.clip();
         drawScene(ctx, project, theme, item.scene, idx, lt, env);
         ctx.restore();
       } else if (trType === "wipe") {
@@ -497,5 +658,6 @@
   };
 
   QR.fontString = fontString;
+  QR.brandTheme = brandTheme;
   QR.clamp = clamp;
 })(typeof window !== "undefined" ? window : globalThis);
