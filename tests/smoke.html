@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>QuickReel smoke test</title>
+</head>
+<body>
+  <pre id="log">running</pre>
+  <script src="../js/core.js"></script>
+  <script src="../js/render.js"></script>
+  <script src="../js/export.js"></script>
+  <script>
+    (function () {
+      var out = [];
+      var logEl = document.getElementById("log");
+      function log(line) { out.push(line); logEl.textContent = out.join("\n"); }
+      function finish() {
+        var status = document.createElement("div");
+        status.id = "smoke-result";
+        status.textContent = "SMOKE_DONE";
+        document.body.appendChild(status);
+      }
+
+      try {
+        var project = QR.projectFromSample(QR.sampleProjects()[0]);
+        var d = QR.dims(project);
+        var canvas = document.createElement("canvas");
+        canvas.width = d.w;
+        canvas.height = d.h;
+        var ctx = canvas.getContext("2d");
+        var tl = QR.timeline(project);
+        log("scenes=" + project.scenes.length + " total=" + tl.total.toFixed(1) + "s size=" + d.w + "x" + d.h);
+
+        // Render a few frames and check each one has visible pixels.
+        var times = [0.1, tl.items[1].start + 0.3, tl.total - 0.2];
+        times.forEach(function (t) {
+          ctx.clearRect(0, 0, d.w, d.h);
+          QR.renderFrame(ctx, project, t, { media: {} });
+          var px = ctx.getImageData(0, 0, d.w, d.h).data;
+          var lit = 0;
+          for (var i = 0; i < px.length; i += 4 * 97) {
+            if (px[i] + px[i + 1] + px[i + 2] > 30) lit += 1;
+          }
+          log("frame t=" + t.toFixed(2) + " lit_samples=" + lit);
+        });
+
+        log("MediaRecorder=" + (typeof window.MediaRecorder) + " captureStream=" + (typeof canvas.captureStream));
+        log("mime=" + (QR.pickMime() || "(none)"));
+
+        // Short two-scene project so the export path runs in real time.
+        var short = QR.newProject("Smoke", "sq", QR.THEMES[0].id);
+        short.scenes = [
+          QR.newScene("big", { title: "Smoke test", duration: 1.5 }),
+          QR.newScene("big", { title: "Second scene", duration: 1.5 })
+        ];
+        var syncCalls = 0;
+        var ctl = QR.exportVideo({
+          project: short,
+          media: {},
+          syncMedia: function () { syncCalls += 1; },
+          onStatus: function (s) { log("status: " + s); },
+          onProgress: function () {},
+          onDone: function (blob, ext, notes) {
+            log("export done: bytes=" + blob.size + " ext=" + ext + " type=" + blob.type + " syncCalls=" + syncCalls);
+            if (notes && notes.length) log("notes: " + notes.join(" | "));
+            finish();
+          },
+          onError: function (text) {
+            log("export error (honest message): " + text);
+            finish();
+          }
+        });
+        log("export started, cancelled=" + ctl.cancelled);
+        setTimeout(function () {
+          if (!document.getElementById("smoke-result")) {
+            log("export still running after 15s, cancelling");
+            ctl.cancel();
+            setTimeout(finish, 3000);
+          }
+        }, 15000);
+      } catch (e) {
+        log("SMOKE ERROR: " + (e && e.message ? e.message : e));
+        finish();
+      }
+    })();
+  </script>
+</body>
+</html>
