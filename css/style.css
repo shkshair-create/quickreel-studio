@@ -233,3 +233,6 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+input[type=color] { width: 56px; height: 40px; padding: 2px; border: 1px solid var(--line, #888); border-radius: 8px; background: transparent; }
+h3.sub { font-size: 15px; font-weight: 600; color: var(--fg, inherit); margin: 12px 0 4px; }
