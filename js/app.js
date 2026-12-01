@@ -185,7 +185,7 @@
   }
 
   function drawPreview() {
-    var p = state.project;
+    var p = state.stylePreview || state.project;
     var d = QR.dims(p);
     var scale = Math.min(PREVIEW_MAX_W / d.w, PREVIEW_MAX_H / d.h);
     var canvas = $("previewCanvas");
@@ -337,6 +337,7 @@
   // ---------- project changes ----------
 
   function markChanged() {
+    if (state.stylePreview) { state.stylePreview = null; styleState.previewStyle = null; updateStylePreviewUi(); }
     if (!state.restoring) QR.history.record(state.hist, state.project, Date.now());
     scheduleAutosave();
     renderSceneList();
@@ -1323,6 +1324,328 @@
       state.sel = 0;
       renderAll();
     }
+    initStyles();
+  }
+
+  // ---------- style engine UI (styles are data in js/styles.js; this part only wires the panel) ----------
+  var STYLE_KEY = "quickreel-studio.styles.v1";
+  var THUMB_W = 108;
+  var styleState = { custom: [], thumbs: {}, query: "", group: "all", previewStyle: null, sample: null };
+
+  function loadCustomStyles() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(STYLE_KEY) || "[]");
+      if (Array.isArray(raw)) styleState.custom = raw.map(QR.sanitizeStyle).filter(Boolean).slice(0, 50);
+    } catch (e) { styleState.custom = []; }
+    styleState.custom.forEach(function (s) { s.group = "custom"; });
+  }
+
+  function saveCustomStyles() {
+    try { localStorage.setItem(STYLE_KEY, JSON.stringify(styleState.custom)); return true; } catch (e) { return false; }
+  }
+
+  function allStyles() { return QR.STYLES.concat(styleState.custom); }
+
+  function findStyle(id) {
+    if (!id) return null;
+    var list = allStyles();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
+  function groupList() {
+    var g = QR.STYLE_GROUPS.slice();
+    if (styleState.custom.length) g.push({ id: "custom", name: "Meri styles" });
+    return g;
+  }
+
+  // Thumbnails use one fixed sample project, so they never change with the member's own work.
+  function thumbSample() {
+    if (!styleState.sample) styleState.sample = QR.projectFromSample(SAMPLES[0]);
+    return styleState.sample;
+  }
+
+  function thumbCanvas(style) {
+    if (styleState.thumbs[style.id]) {
+      var src = styleState.thumbs[style.id];
+      var copy = document.createElement("canvas");
+      copy.width = src.width; copy.height = src.height;
+      copy.className = "style-thumb";
+      copy.getContext("2d").drawImage(src, 0, 0);
+      return copy;
+    }
+    var base = thumbSample();
+    var p = QR.applyStyle(base, style, { intensity: 1, skipLook: style.group === "motion" });
+    var d = QR.dims(p);
+    var tw = THUMB_W, th = Math.round(THUMB_W * d.h / d.w);
+    var canvas = document.createElement("canvas");
+    canvas.width = tw; canvas.height = th;
+    canvas.className = "style-thumb";
+    var ctx = canvas.getContext("2d");
+    var tl = QR.timeline(p);
+    var item = tl.items[Math.min(1, tl.items.length - 1)];
+    var t = item ? item.start + 0.5 : 0;
+    ctx.setTransform(tw / d.w, 0, 0, th / d.h, 0, 0);
+    QR.renderFrame(ctx, p, t, { media: {} });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    styleState.thumbs[style.id] = canvas;
+    var copy = document.createElement("canvas");
+    copy.width = tw; copy.height = th;
+    copy.className = "style-thumb";
+    copy.getContext("2d").drawImage(canvas, 0, 0);
+    return copy;
+  }
+
+  function styleOpts(style) {
+    var scope = $("styleScope").value === "selected" ? "selected" : "all";
+    if (scope === "selected" && state.sel < 0) scope = "all";
+    return {
+      scope: scope,
+      indexes: state.sel >= 0 ? [state.sel] : [],
+      intensity: Number($("styleIntensity").value) / 100,
+      skipLook: style.group === "motion",
+      skipMotion: false
+    };
+  }
+
+  function commitProject(next, text) {
+    if (state.playing) setPlaying(false);
+    state.stylePreview = null;
+    styleState.previewStyle = null;
+    state.project = next;
+    state.sel = next.scenes.length ? clamp(state.sel, 0, next.scenes.length - 1) : -1;
+    renderAll();
+    updateStylePreviewUi();
+    drawPreview();
+    if (text) msg(text, "ok");
+  }
+
+  function applyStyleNow(style) {
+    if ($("styleScope").value === "selected" && state.sel < 0) { msg("Pehle koi scene chuniye.", "err"); return; }
+    var next = QR.applyStyle(state.project, style, styleOpts(style));
+    commitProject(next, "Style lag gayi: " + style.name + ". Wapas (Ctrl+Z) se hat sakte hain.");
+  }
+
+  function previewStyle(style) {
+    styleState.previewStyle = style;
+    state.stylePreview = QR.applyStyle(state.project, style, styleOpts(style));
+    updateStylePreviewUi();
+    drawPreview();
+  }
+
+  function stopPreview() {
+    state.stylePreview = null;
+    styleState.previewStyle = null;
+    updateStylePreviewUi();
+    drawPreview();
+  }
+
+  function updateStylePreviewUi() {
+    var bar = $("stylePreviewBar");
+    if (bar) bar.hidden = !state.stylePreview;
+    if (bar && state.stylePreview) $("stylePreviewName").textContent = styleState.previewStyle ? styleState.previewStyle.name : "";
+  }
+
+  function mixNow() {
+    var look = findStyle($("mixLook").value);
+    var mot = findStyle($("mixMotion").value);
+    if (!look && !mot) { msg("Look ya harkat mein se kuch chuniye.", "err"); return; }
+    var next, name;
+    if (look && mot) {
+      var mixed = QR.mixStyles(look, mot);
+      next = QR.applyStyle(state.project, mixed, styleOpts(mixed));
+      name = mixed.name;
+    } else if (look) {
+      next = QR.applyStyle(state.project, look, styleOpts(look));
+      name = look.name;
+    } else {
+      var mo = styleOpts(mot);
+      mo.skipLook = true;
+      next = QR.applyStyle(state.project, mot, mo);
+      name = mot.name;
+    }
+    commitProject(next, "Mix lag gaya: " + name + ". Wapas (Ctrl+Z) se hat sakta hai.");
+  }
+
+  function surpriseNow() {
+    var pick = QR.surpriseStyle(Math.random);
+    var opts = styleOpts(pick.look);
+    opts.intensity = pick.intensity;
+    $("styleIntensity").value = String(Math.round(pick.intensity * 100));
+    updateIntensityLabel();
+    var next = QR.applyStyle(state.project, pick.look, opts);
+    var label = pick.look.name;
+    if (pick.motion !== pick.look) {
+      var mo = { scope: opts.scope, indexes: opts.indexes, intensity: opts.intensity, skipLook: true, skipMotion: false };
+      next = QR.applyStyle(next, pick.motion, mo);
+      label += " + " + pick.motion.name;
+    }
+    commitProject(next, "Surprise: " + label + ". Pasand na aaye to Wapas dabayein.");
+  }
+
+  function updateIntensityLabel() {
+    $("styleIntensityVal").textContent = $("styleIntensity").value + "%";
+  }
+
+  function styleCard(style) {
+    var card = el("div", "style-card");
+    var pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "style-pick";
+    pick.setAttribute("aria-label", style.name + " lagayein");
+    pick.appendChild(thumbCanvas(style));
+    pick.appendChild(el("span", "style-name", style.name));
+    pick.appendChild(el("span", "style-desc", style.desc || ""));
+    pick.addEventListener("click", function () { applyStyleNow(style); });
+    var actions = el("div", "style-actions");
+    var pv = el("button", "ghost small-btn", "Dekhein");
+    pv.type = "button";
+    pv.setAttribute("aria-label", style.name + " ka preview dekhein");
+    pv.addEventListener("click", function () { previewStyle(style); });
+    actions.appendChild(pv);
+    if (style.group === "custom") {
+      var rm = el("button", "ghost small-btn", "Hatayein");
+      rm.type = "button";
+      rm.setAttribute("aria-label", style.name + " hatayein");
+      rm.addEventListener("click", function () { removeCustom(style.id); });
+      actions.appendChild(rm);
+    }
+    card.appendChild(pick);
+    card.appendChild(actions);
+    return card;
+  }
+
+  function renderStyleGrid() {
+    var box = $("styleGrid");
+    clearEl(box);
+    var total = allStyles().length;
+    var list = QR.styleSearch(styleState.query, styleState.group, allStyles());
+    $("styleCount").textContent = list.length + " style dikh rahi hain (kul " + total + ")";
+    if (!list.length) {
+      box.appendChild(el("p", "hint", "Kuch nahi mila. Dusra shabd likhiye, ya group 'Sab' chuniye."));
+      return;
+    }
+    groupList().forEach(function (g) {
+      var items = list.filter(function (s) { return s.group === g.id; });
+      if (!items.length) return;
+      box.appendChild(el("h3", "sub style-group", g.name + " (" + items.length + ")"));
+      var grid = el("div", "style-grid");
+      items.forEach(function (s) { grid.appendChild(styleCard(s)); });
+      box.appendChild(grid);
+    });
+  }
+
+  function fillStyleControls() {
+    var groups = $("styleGroup");
+    var keep = groups.value || "all";
+    clearEl(groups);
+    groups.appendChild(new Option("Sab groups", "all"));
+    groupList().forEach(function (g) { groups.appendChild(new Option(g.name, g.id)); });
+    groups.value = keep;
+
+    var look = $("mixLook"), mot = $("mixMotion");
+    var keepL = look.value, keepM = mot.value;
+    clearEl(look); clearEl(mot);
+    look.appendChild(new Option("Look: na badlein", ""));
+    mot.appendChild(new Option("Harkat: na badlein", ""));
+    allStyles().forEach(function (s) {
+      if (s.group !== "motion") look.appendChild(new Option(s.name, s.id));
+      if (s.motion && s.motion.motion) mot.appendChild(new Option(s.name, s.id));
+    });
+    look.value = keepL; mot.value = keepM;
+  }
+
+  function addCustom(style) {
+    styleState.custom.push(style);
+    styleState.custom = styleState.custom.slice(0, 50);
+    return saveCustomStyles();
+  }
+
+  function removeCustom(id) {
+    if (!window.confirm("Ye saved style hata dein?")) return;
+    styleState.custom = styleState.custom.filter(function (s) { return s.id !== id; });
+    delete styleState.thumbs[id];
+    saveCustomStyles();
+    fillStyleControls();
+    renderStyleGrid();
+    msg("Style hata di gayi.", "ok");
+  }
+
+  function saveMyStyle() {
+    var name = $("styleSaveName").value.trim() || "Meri style";
+    var s = QR.sanitizeStyle(QR.captureStyle(state.project, name));
+    if (!s) { msg("Ye style save nahi ho saki.", "err"); return; }
+    s.group = "custom";
+    var ok = addCustom(s);
+    fillStyleControls();
+    renderStyleGrid();
+    msg(ok ? "Style save ho gayi: " + s.name + ". Ye is browser mein rahegi." : "Browser mein jagah nahi mili. Style ko JSON mein download karke rakh lijiye.", ok ? "ok" : "err");
+  }
+
+  function exportMyStyles() {
+    if (!styleState.custom.length) { msg("Pehle koi style save kariye.", "err"); return; }
+    var blob = new Blob([QR.exportStylesJson(styleState.custom)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "quickreel-styles.json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    msg("Meri styles ki file download ho rahi hai.", "ok");
+  }
+
+  function importStyleFile(file) {
+    if (!file) return;
+    if (file.size > 200000) { msg("File bahut badi hai.", "err"); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var res = QR.importStylesJson(String(reader.result || ""));
+      if (res.error) { msg(res.error, "err"); return; }
+      var room = 50 - styleState.custom.length;
+      var take = res.styles.slice(0, Math.max(0, room));
+      take.forEach(function (s) { s.group = "custom"; styleState.custom.push(s); });
+      saveCustomStyles();
+      fillStyleControls();
+      renderStyleGrid();
+      var extra = res.skipped ? ", " + res.skipped + " sahi nahi thi" : "";
+      msg(take.length + " styles import ho gayi" + extra + ".", "ok");
+    };
+    reader.onerror = function () { msg("File nahi padh paaye.", "err"); };
+    reader.readAsText(file);
+  }
+
+  function bindStyleEvents() {
+    $("styleSearch").addEventListener("input", function () { styleState.query = $("styleSearch").value; renderStyleGrid(); });
+    $("styleGroup").addEventListener("change", function () { styleState.group = $("styleGroup").value; renderStyleGrid(); });
+    $("styleIntensity").addEventListener("input", function () {
+      updateIntensityLabel();
+      if (state.stylePreview && styleState.previewStyle) previewStyle(styleState.previewStyle);
+    });
+    $("styleSurprise").addEventListener("click", surpriseNow);
+    $("styleApplyPreview").addEventListener("click", function () {
+      var s = styleState.previewStyle;
+      if (s) applyStyleNow(s);
+    });
+    $("stylePreviewStop").addEventListener("click", stopPreview);
+    $("mixApply").addEventListener("click", mixNow);
+    $("styleSave").addEventListener("click", saveMyStyle);
+    $("styleExport").addEventListener("click", exportMyStyles);
+    $("styleImportFile").addEventListener("change", function (e) {
+      var f = e.target.files && e.target.files[0];
+      importStyleFile(f);
+      e.target.value = "";
+    });
+  }
+
+  function initStyles() {
+    loadCustomStyles();
+    fillStyleControls();
+    bindStyleEvents();
+    updateIntensityLabel();
+    renderStyleGrid();
+    updateStylePreviewUi();
   }
 
   init();
