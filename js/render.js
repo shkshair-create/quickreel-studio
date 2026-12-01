@@ -30,19 +30,32 @@
     return (italic ? "italic " : "") + (weight || 700) + " " + Math.max(8, Math.round(size)) + "px " + (activeStack || QR.FONT_STACK);
   }
 
-  // Ken Burns preset at scene progress p (0..1). Returns zoom and pan offsets as fractions of the frame.
-  QR.motionAt = function (id, p) {
+  // Ken Burns presets at scene progress p (0..1). Returns zoom and pan offsets as fractions of the frame.
+  // idx: scene index (alternates direction). amp: 0..1 strength (style intensity). Presets with pans keep zoom >= 1.1 so no edge shows.
+  QR.motionAt = function (id, p, idx, amp) {
     p = clamp(p, 0, 1);
-    if (id === "zoom-in") return { zoom: 1 + 0.12 * p, dx: 0, dy: 0 };
-    if (id === "zoom-out") return { zoom: 1.12 - 0.12 * p, dx: 0, dy: 0 };
-    if (id === "pan-left") return { zoom: 1.12, dx: 0.06 * (1 - 2 * p), dy: 0 };
-    if (id === "pan-right") return { zoom: 1.12, dx: -0.06 * (1 - 2 * p), dy: 0 };
+    var a = amp == null ? 1 : clamp(amp, 0, 1);
+    var side = (Number(idx) || 0) % 2 === 0 ? 1 : -1;
+    var e = easeOut(p);
+    if (id === "zoom-in") return { zoom: 1 + 0.12 * a * p, dx: 0, dy: 0 };
+    if (id === "zoom-out") return { zoom: 1 + 0.12 * a * (1 - p), dx: 0, dy: 0 };
+    if (id === "pan-left") return { zoom: 1.12, dx: 0.06 * a * (1 - 2 * p), dy: 0 };
+    if (id === "pan-right") return { zoom: 1.12, dx: -0.06 * a * (1 - 2 * p), dy: 0 };
+    if (id === "alt-zoom") {
+      return side > 0 ? { zoom: 1 + 0.14 * a * p, dx: 0, dy: 0 } : { zoom: 1 + 0.14 * a * (1 - p), dx: 0, dy: 0 };
+    }
+    if (id === "slow-pan") return { zoom: 1.1, dx: side * 0.04 * a * (1 - 2 * p), dy: 0 };
+    if (id === "drift") return { zoom: 1.08, dx: side * 0.025 * a * (p - 0.5) * 2, dy: -0.012 * a * (p - 0.5) * 2 };
+    if (id === "push-in") return { zoom: 1 + 0.22 * a * e, dx: 0, dy: 0 };
     return null;
   };
 
   // Brand kit: accent and text colours override the theme when set.
+  // A style palette (bg1, bg2, accent, fg) sits between the theme and the brand kit.
   function brandTheme(project) {
     var t = QR.themeById(project.theme);
+    var st = project.style && project.style.palette;
+    if (st) t = QR.merge(t, st);
     var b = project.brand || {};
     if (!b.accent && !b.fg) return t;
     return QR.merge(t, { accent: b.accent || t.accent, fg: b.fg || t.fg });
@@ -534,7 +547,8 @@
   function drawScene(ctx, project, theme, scene, index, lt, env) {
     var d = QR.dims(project);
     var dur = scene.duration || 1;
-    motionNow = QR.motionAt(scene.motion, lt / dur);
+    var amp = project.style && project.style.intensity != null ? clamp(Number(project.style.intensity), 0, 1) : 1;
+    motionNow = QR.motionAt(scene.motion, lt / dur, index, amp);
     ctx.save();
     drawBackground(ctx, d.w, d.h, scene, index, theme, env);
     drawLayout(ctx, d.w, d.h, scene, lt, theme, env);
@@ -544,6 +558,192 @@
       drawCaption(ctx, d.w, d.h, scene.caption, theme, project.captionStyle, lt, dur);
     }
     drawOverlays(ctx, d.w, d.h, project, theme, env);
+    ctx.restore();
+  }
+
+  // ---- Style finish: colour grade, grain, vignette, light leak, ornament, letterbox.
+  // All procedural (canvas gradients and shapes). No images, no network, no ctx.filter (Safari safe).
+  var grainCanvas = null;
+  var grainFailed = false;
+
+  // Fixed noise tile from a seeded xorshift, so every export gives the same grain.
+  function grainPattern(ctx) {
+    if (grainFailed || typeof document === "undefined" || !ctx.createPattern) return null;
+    if (!grainCanvas) {
+      var c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 128;
+      var g = c.getContext && c.getContext("2d");
+      if (!g || !g.createImageData) { grainFailed = true; return null; }
+      var img = g.createImageData(128, 128);
+      var seed = 2463534242;
+      for (var i = 0; i < img.data.length; i += 4) {
+        seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+        var v = (seed >>> 0) % 256;
+        img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      grainCanvas = c;
+    }
+    return ctx.createPattern(grainCanvas, "repeat");
+  }
+
+  function drawGrade(ctx, W, H, g, k) {
+    if (g.warm) {
+      ctx.save(); ctx.globalCompositeOperation = "soft-light"; ctx.globalAlpha = clamp(g.warm * k * 0.9, 0, 1);
+      ctx.fillStyle = "#ff9a3c"; ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+    if (g.teal) {
+      ctx.save(); ctx.globalCompositeOperation = "soft-light"; ctx.globalAlpha = clamp(g.teal * k * 0.8, 0, 1);
+      ctx.fillStyle = "#0a9aa6"; ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+    if (g.desat) {
+      ctx.save(); ctx.globalCompositeOperation = "saturation"; ctx.globalAlpha = clamp(g.desat * k, 0, 1);
+      ctx.fillStyle = "#808080"; ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+  }
+
+  function drawVignette(ctx, W, H, amt) {
+    var r = Math.sqrt(W * W + H * H) / 2;
+    var gr = ctx.createRadialGradient(W / 2, H / 2, r * 0.45, W / 2, H / 2, r);
+    gr.addColorStop(0, "rgba(0,0,0,0)");
+    gr.addColorStop(1, "rgba(0,0,0," + (0.7 * amt).toFixed(3) + ")");
+    ctx.save(); ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+
+  function drawGrain(ctx, W, H, t, amt) {
+    var pat = grainPattern(ctx);
+    if (!pat) return;
+    var fr = Math.floor((t || 0) * 24);
+    var ox = (fr * 37) % 128;
+    var oy = (fr * 73) % 128;
+    ctx.save();
+    ctx.globalCompositeOperation = "overlay";
+    ctx.globalAlpha = clamp(0.3 * amt, 0, 1);
+    ctx.translate(-ox, -oy);
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 0, W + 128, H + 128);
+    ctx.restore();
+  }
+
+  function drawLeak(ctx, W, H, t, amt) {
+    var cx = W * (0.15 + 0.1 * Math.sin((t || 0) * 0.6));
+    var cy = H * (0.12 + 0.05 * Math.cos((t || 0) * 0.4));
+    var r = Math.max(W, H) * 0.6;
+    var gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    gr.addColorStop(0, "rgba(255,150,60," + (0.55 * amt).toFixed(3) + ")");
+    gr.addColorStop(1, "rgba(255,150,60,0)");
+    ctx.save(); ctx.globalCompositeOperation = "screen"; ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+
+  // Eight-point star made of 16 vertices; used as the repeated motif of the arabesque border.
+  function starShape(ctx, x, y, r, col, alpha) {
+    ctx.beginPath();
+    for (var i = 0; i < 16; i++) {
+      var ang = i * Math.PI / 8 - Math.PI / 2;
+      var rad = i % 2 === 0 ? r : r * 0.45;
+      var px = x + Math.cos(ang) * rad;
+      var py = y + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.globalAlpha = alpha == null ? 0.9 : alpha;
+    ctx.fillStyle = col;
+    ctx.fill();
+  }
+
+  function drawOrnament(ctx, W, H, kind, theme) {
+    var acc = theme.accent || "#d4af37";
+    var fg = theme.fg || "#f6f0dc";
+    var m = Math.min(W, H) * 0.035;
+    var lw = Math.max(2, W * 0.004);
+    ctx.save();
+    ctx.strokeStyle = acc;
+    ctx.lineWidth = lw;
+    if (kind === "arabesque") {
+      ctx.globalAlpha = 1;
+      ctx.strokeRect(m, m, W - 2 * m, H - 2 * m);
+      ctx.lineWidth = Math.max(1, W * 0.002);
+      ctx.globalAlpha = 0.6;
+      ctx.strokeRect(m * 1.8, m * 1.8, W - 3.6 * m, H - 3.6 * m);
+      var step = Math.max(24, W * 0.09);
+      var s = Math.max(5, W * 0.014);
+      var x;
+      var y;
+      for (x = m * 2 + step / 2; x < W - m * 2; x += step) {
+        starShape(ctx, x, m, s, acc); starShape(ctx, x, H - m, s, acc);
+      }
+      for (y = m * 2 + step / 2; y < H - m * 2; y += step) {
+        starShape(ctx, m, y, s, acc); starShape(ctx, W - m, y, s, acc);
+      }
+      starShape(ctx, m, m, s * 1.8, fg);
+      starShape(ctx, W - m, m, s * 1.8, fg);
+      starShape(ctx, m, H - m, s * 1.8, fg);
+      starShape(ctx, W - m, H - m, s * 1.8, fg);
+    } else if (kind === "corners") {
+      var L = W * 0.12;
+      var o = m * 1.5;
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.moveTo(o, o + L); ctx.lineTo(o, o); ctx.lineTo(o + L, o);
+      ctx.moveTo(W - o - L, o); ctx.lineTo(W - o, o); ctx.lineTo(W - o, o + L);
+      ctx.moveTo(o, H - o - L); ctx.lineTo(o, H - o); ctx.lineTo(o + L, H - o);
+      ctx.moveTo(W - o, H - o - L); ctx.lineTo(W - o, H - o); ctx.lineTo(W - o - L, H - o);
+      ctx.stroke();
+    } else if (kind === "filmstrip") {
+      var sw = W * 0.06;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, sw, H);
+      ctx.fillRect(W - sw, 0, sw, H);
+      ctx.fillStyle = "#fff";
+      ctx.globalAlpha = 0.5;
+      for (y = 12; y < H - 12; y += 40) {
+        ctx.fillRect(sw * 0.3, y, sw * 0.4, 14);
+        ctx.fillRect(W - sw * 0.7, y, sw * 0.4, 14);
+      }
+    } else if (kind === "scanlines") {
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = "#000";
+      for (y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 2);
+    } else if (kind === "neon") {
+      ctx.globalAlpha = 0.9;
+      ctx.shadowColor = acc;
+      ctx.shadowBlur = Math.max(8, W * 0.04);
+      ctx.lineWidth = Math.max(3, W * 0.008);
+      ctx.strokeRect(m, m, W - 2 * m, H - 2 * m);
+    } else if (kind === "rules") {
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = acc;
+      ctx.fillRect(W * 0.08, H * 0.08, W * 0.84, lw);
+      ctx.fillRect(W * 0.08, H * 0.92 - lw, W * 0.84, lw);
+    }
+    ctx.restore();
+  }
+
+  function drawLetterbox(ctx, W, H, amt) {
+    var bar = H * 0.07 * amt;
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, bar);
+    ctx.fillRect(0, H - bar, W, bar);
+    ctx.restore();
+  }
+
+  function drawFinish(ctx, W, H, project, t, theme) {
+    var s = project.style;
+    if (!s) return;
+    var k = s.intensity == null ? 1 : clamp(Number(s.intensity), 0, 1);
+    var g = s.grade || {};
+    ctx.save();
+    ctx.globalAlpha = 1;
+    if (g.warm || g.teal || g.desat) drawGrade(ctx, W, H, g, k);
+    if (g.vignette) drawVignette(ctx, W, H, clamp(g.vignette * k, 0, 1));
+    if (g.grain) drawGrain(ctx, W, H, t, clamp(g.grain * k, 0, 1));
+    if (g.leak) drawLeak(ctx, W, H, t, clamp(g.leak * k, 0, 1));
+    if (s.ornament && s.ornament !== "none") drawOrnament(ctx, W, H, s.ornament, theme);
+    if (g.letterbox) drawLetterbox(ctx, W, H, clamp(g.letterbox * k, 0, 1));
     ctx.restore();
   }
 
@@ -634,6 +834,7 @@
     } else {
       drawScene(ctx, project, theme, item.scene, idx, lt, env);
     }
+    drawFinish(ctx, W, H, project, t, theme);
     ctx.restore();
   };
 
