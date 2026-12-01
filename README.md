@@ -1,6 +1,6 @@
 # QuickReel Studio
 
-Browser mein hi video banaiye. YouTube, Facebook, Instagram, TikTok aur Shorts ke liye. (v3)
+Browser mein hi video banaiye. YouTube, Facebook, Instagram, TikTok aur Shorts ke liye. (v4: Style Engine)
 
 - Koi app chahiye nahi. Sirf browser (Chrome, Edge, Firefox, Safari).
 - Koi AI nahi. Script ki line se scene apne aap banti hai, aur us line ki lambai se timing tay hoti hai.
@@ -12,6 +12,23 @@ Browser mein hi video banaiye. YouTube, Facebook, Instagram, TikTok aur Shorts k
 1. Quick start mein apni script likhiye, har line ek scene. Phir "Naya banayein" dabayein, ya Template gallery se koi template chunkar "Template lagayein" dabayein.
 2. Caption style, brand kit (font, rang), overlay (progress bar, watermark, patti) chuniye. Photo ya video, music jodiye.
 3. Quality chuniye, "Video banayein" dabayein, ya "Sab sizes banayein" se 9:16, 16:9, 1:1 aur 4:5 ki alag-alag MP4 ek ke baad ek banwaiye.
+
+## Naya v4: Style Engine (ek tap mein poori look)
+
+- 48 styles, 22 groups mein: Cinematic / Hollywood (teal-orange, letterbox, trailer), Documentary, Nature, Islamic (sirf rang aur saada geometric border, koi Quran text ya dharmik daava nahi), Devotional (shant), News, Vlog, Travel, Reel / TikTok, Podcast, Motivation, Corporate, Retro / VHS, Anime-ish, Minimal, Neon, Vintage film, Wedding, Product, Sports hype, Story / Shayari, aur "Sirf harkat (motion)".
+- Motion styles: Zoom Out Every Image, Zoom In Every Image, Alternate Zoom, Slow Pan. Har photo ki harkat badalti hai, look wahi rehta hai.
+- Har style ka live thumbnail preview. Search (naam, description ya group se), group ka filter.
+- Intensity (jor) slider 0 se 100%: harkat, grade aur border sab us hisaab se halke ya tez.
+- Mix: ek style se look, doosri style se harkat.
+- Meri style: jo abhi video mein hai use naam dekar save karein. Browser mein rehti hai. JSON file mein download aur import bhi hota hai.
+- Surprise me: ek rule-based random pick (koi AI nahi). Look aur harkat dono ek saath badalte hain.
+- Lagane ka tareeka: "Poore video par" ya "Sirf chuna hua scene". Har lagaana Ctrl+Z se wapas ho sakta hai.
+
+### Style kaise lagayein (3 line)
+
+1. Quick start se scenes banayein, ya kuch photo/scene jodiye. Style panel kholiye.
+2. Koi style ka card dabayein (poore video par lagegi). Pehle dekhna ho to "Dekhein" dabayein.
+3. Jor ka slider, Mix, ya Surprise me se chhed-chhad kar "Meri style" mein save kar lijiye.
 
 ## Naya v3 mein kya hai
 
@@ -35,26 +52,29 @@ Kya nahi badla:
 - Batch mein chaar sizes ek ke baad ek banti hain, isliye lambi video par kaafi wait lag sakta hai.
 - Agar browser WebCodecs na de, to har size purane real-time tareeke se banegi, jo video ki lambai jitna samay lega.
 - Browser mein save ki hui project mein photo ya video nahi hoti. Dobara kholne par woh file phir se chunni padegi. Isliye project file (JSON) bhi save kar lijiye.
-- iPhone Safari mein export adhoora ho sakta hai. Agar video na bane to Chrome ya Android par try karein.
+- Meri style browser mein rehti hai. Dusre phone par le jaane ke liye "Meri styles file mein download" dabayein.
 - Caption ka safe area aur safe zone ke numbers andaaze hain, platform ki pakki maap nahi.
 
 ## Kya test kiya gaya aur kya nahi
 
-Test kiya (is code ke saath):
-- Node unit tests (kul 53): script se scene, timing, timeline, save ka data (12 tests); MP4 ka box structure, sample sizes, key frames, audio track (9 tests); beat pehchan aur export ka fallback (8 tests); v3 ke naye logic (24 tests): caption ka word timing aur highlight, safe area, saare templates script se scenes banate hain, batch ke sizes aur file ke naam, undo aur redo (merge, limit, reset), brand aur caption style ki safai, Ken Burns presets, aur har transition aur caption style ko ek nakli canvas par bina error ke chalana.
-- Syntax check: sab js files `node --check` se pass.
-- Headless Chromium (bina GPU): index page khulta hai aur naye controls (caption style, template, batch) page mein hain. Smoke page par frames sahi banate hain (pixels dikhte hain).
+Test kiya:
+- Node unit tests, kul 73 pass, 0 fail: core 12, mp4 9, beat-export 8, v3 24, styles 20.
+- Styles tests mein ye check hota hai: style ke id aur groups, pacing sirf chune scenes par, music ka ducking, mix, save aur import ka round trip, galat JSON par message, surprise, motion presets, aur styles ka frame bina error ke banna.
+- Headless Chromium (bina GPU), asli index.html par: 48 style cards aur unke live thumbnails bante hain, console ya page mein koi error nahi. Ye chale: style lagana (Islamic, VHS, Hollywood), Surprise me, Mix, Meri style save, search (zoom, islamic), JSON file import (sahi file se style aayi, galat entry chhodi gayi), aur galat file par sahi message.
+- Chromium mein style ke saath export: 1080x1920, H.264, 29.1 second ka MP4 download hua (ffprobe se check). Ek frame dekha: rang aur border sahi.
+- Hollywood card par letterbox patti dikhti hai, aur Islamic border par 8-point taare dikhte hain (card ke close-up se dekha).
 
 Test nahi kiya:
-- Asli phone (Android, iPhone) par export ka samay, memory aur garmi.
-- iOS Safari, Firefox aur Chrome/Edge mein AAC awaaz. Firefox aur desktop Linux par AAC ka bharosa nahi hai.
-- Browser mein asli pixel check: caption, lower third, overlay, Ken Burns aur transition ka visual result sirf code se check hua, screen par nahi.
-- Template gallery, undo/redo, keyboard shortcuts aur batch export ka poora click-through browser mein nahi chalaya gaya. Unka logic node tests se check hua hai.
-- Batch export ki 4 sizes ek saath, lambi video par, aur slow device par.
-- Devanagari text ka visual check, aur brand font ki list ka asli devices par dikhna.
-- Safe zone aur caption safe area ke numbers: TikTok 220/480, Reels 220/450, Shorts 150/400 px (1920 ki height par) ek search snippet se hain, platform ke creator page se nahi. Inhe pakka mat maniye.
-- 3 minute ki lambi video ka export.
-- `tests/smoke.html` ka export wala hissa headless Chromium mein poora nahi hua (time khatam ho gaya, koi pakka error nahi mila).
+- Asli phone (Android, iPhone) par panel ka look, thumbnails, export ka samay, memory aur garmi.
+- iOS Safari, Firefox aur Chrome/Edge mein style export.
+- Lambi video (kai minute) ka export.
+- Selected scene par style lagana, poore click-through se nahi. Logic test mein ye check hua hai, lekin browser mein ek scene chunkar ek baar dekh lijiye.
+- Islamic border simple hai: seedhi lines aur 8-point taare. Ye jatil arabesque nahi hai, aur ise dharmik design ka daava nahi maana gaya.
+- Search Devanagari shabdon par kaam nahi karta (0 result). Naam aur description Hinglish/English mein hain.
+- Reduced motion setting ka asli browser mein check nahi hua, sirf CSS mein rule hai.
+- Style export ki file browser mein download nahi ki gayi. Round trip logic test se check hua hai.
+- v3 ka poora browser click-through (template gallery, batch chaar sizes, keyboard shortcuts) is round mein nahi hua. Unka logic node tests se check hua hai.
+- Caption aur text ka visual result (safe area, lower third, Devanagari font) sirf code se check hua hai, asli devices par nahi.
 
 ## Chalane ke liye
 
@@ -65,23 +85,25 @@ node tests/core.test.js
 node tests/mp4.test.js
 node tests/beat-export.test.js
 node tests/v3.test.js
+node tests/styles.test.js
 ```
 
-Browser test ke liye `tests/smoke.html` kholiye. Woh frames banane ka chhota test chalata hai. Export wala hissa headless browser mein poora nahi chal paya, isliye us par apne browser mein khud ek baar check karein.
+Browser test ke liye `tests/smoke.html` kholiye. Woh frames banane ka chhota test chalata hai.
 
 ## Files
 
-- `index.html` - page ka dhancha
-- `css/style.css` - design (mobile pehle, dark aur light)
+- `index.html` - page ka dhancha (style panel ke controls bhi)
+- `css/style.css` - design (mobile pehle, reduced motion ka rule)
+- `js/styles.js` - v4 style engine: 48 styles, search, mix, apply, save, import, export, surprise (bina DOM, bina network)
 - `js/core.js` - data, timing, Quick start ke rules, samples, brand aur overlay ki safai
 - `js/captions.js` - caption ka word timing, highlight aur safe area (bina DOM)
 - `js/templates.js` - template gallery ke scene banane ke rules (bina DOM)
 - `js/batch.js` - ek saath kai size ke export ki yojana (bina DOM)
 - `js/history.js` - undo aur redo (bina DOM)
-- `js/render.js` - canvas par frame banana (preview aur export dono yahi use karte hain)
+- `js/render.js` - canvas par frame banana: motion, grade, grain, letterbox, border (preview aur export dono yahi use karte hain)
 - `js/export.js` - purana real-time export (MediaRecorder), fallback ke liye
 - `js/mp4.js` - apna fragmented MP4 writer (koi library nahi)
 - `js/export-fast.js` - frame-by-frame export (WebCodecs H.264 aur AAC)
 - `js/beat.js` - music ke beat pehchanna
-- `js/app.js` - screen ka control, save aur load, uploads, shortcuts
+- `js/app.js` - screen ka control, style panel, save aur load, uploads, shortcuts
 - `tests/` - unit test aur browser smoke test
