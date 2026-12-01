@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>QuickReel Studio - minutes mein video</title>
   <meta name="description" content="Browser mein hi video banaiye. Koi app, koi AI, koi server nahi.">
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -102,6 +103,65 @@
           <select id="sampleSel" aria-label="Sample chuniye"></select>
           <button type="button" id="sampleLoad" class="ghost">Kholiye</button>
         </div>
+      </section>
+
+      <section class="panel style-panel" id="stylePanel">
+        <h2>Style engine (ek tap mein poori look)</h2>
+        <p class="hint">Har style mein rang, text ka andaaz, zoom ya pan, transition aur ornament pehle se taiyaar hain. Koi AI nahi, aur bina internet ke chalta hai.</p>
+        <div class="grid2">
+          <label class="field"><span>Dhoondhein (naam ya shabd)</span>
+            <input type="search" id="styleSearch" placeholder="jaise zoom, islamic, news">
+          </label>
+          <label class="field"><span>Group</span>
+            <select id="styleGroup" aria-label="Style ka group"></select>
+          </label>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>Kahan lagayein</span>
+            <select id="styleScope" aria-label="Style kahan lagegi">
+              <option value="all">Sab scenes</option>
+              <option value="selected">Sirf chuna hua scene</option>
+            </select>
+          </label>
+          <label class="field"><span>Jor (intensity): <strong id="styleIntensityVal">100%</strong></span>
+            <input type="range" id="styleIntensity" min="0" max="100" value="100" aria-label="Style ka jor">
+          </label>
+        </div>
+        <p class="hint">"Sirf chuna hua scene" mein harkat, transition aur text animation badlenge. Rang aur look poore video par lagta hai. Har style par tap karke lagayein, ya Dekhein dabayein (pehle bina save kiye dekhne ke liye).</p>
+        <div class="row">
+          <button type="button" id="styleSurprise" class="primary">Surprise me</button>
+        </div>
+        <div id="stylePreviewBar" class="preview-bar" hidden>
+          <p class="hint">Preview: <strong id="stylePreviewName"></strong> (abhi save nahi hua)</p>
+          <div class="row">
+            <button type="button" id="styleApplyPreview" class="primary">Ye style lagayein</button>
+            <button type="button" id="stylePreviewStop" class="ghost">Preview band karein</button>
+          </div>
+        </div>
+        <p id="styleCount" class="hint"></p>
+        <div id="styleGrid" class="style-groups"></div>
+        <details class="sub-details">
+          <summary>Mix (look ek style se, harkat doosri se)</summary>
+          <div class="grid2">
+            <label class="field"><span>Look kis style se</span><select id="mixLook"></select></label>
+            <label class="field"><span>Harkat kis style se</span><select id="mixMotion"></select></label>
+          </div>
+          <button type="button" id="mixApply" class="ghost">Mix lagayein</button>
+        </details>
+        <details class="sub-details">
+          <summary>Meri style: save, download, import</summary>
+          <label class="field"><span>Style ka naam</span>
+            <input type="text" id="styleSaveName" maxlength="40" value="Meri style">
+          </label>
+          <div class="row">
+            <button type="button" id="styleSave" class="ghost">Ye style save karein</button>
+            <button type="button" id="styleExport" class="ghost">Meri styles file mein download</button>
+          </div>
+          <label class="field"><span>Styles ki JSON file se import karein</span>
+            <input type="file" id="styleImportFile" accept="application/json,.json">
+          </label>
+          <p class="hint">Save ki hui style is browser mein rehti hai. Dusre device par le jaane ke liye download karke file rakh lijiye.</p>
+        </details>
       </section>
 
       <section class="panel">
@@ -221,6 +281,7 @@
   <script src="js/batch.js"></script>
   <script src="js/history.js"></script>
   <script src="js/render.js"></script>
+  <script src="js/styles.js"></script>
   <script src="js/export.js"></script>
   <script src="js/mp4.js"></script>
   <script src="js/beat.js"></script>
