@@ -64,7 +64,11 @@
     { id: "zoom-in", name: "Dhire zoom in" },
     { id: "zoom-out", name: "Dhire zoom out" },
     { id: "pan-left", name: "Bayin taraf pan" },
-    { id: "pan-right", name: "Daayin taraf pan" }
+    { id: "pan-right", name: "Daayin taraf pan" },
+    { id: "alt-zoom", name: "Ek zoom in, ek zoom out (alternate)" },
+    { id: "slow-pan", name: "Dheema pan (dono taraf)" },
+    { id: "drift", name: "Halka drift (parallax jaisa)" },
+    { id: "push-in", name: "Focus par push-in" }
   ];
 
   // Font choices for the brand kit. Every stack is a system font list; nothing is downloaded.
@@ -334,6 +338,33 @@
     return project;
   };
 
+  // Style summary kept on the project (set by the style engine). Returns null when there is none.
+  function cleanProjectStyle(s) {
+    if (!s || typeof s !== "object") return null;
+    var hex = /^#[0-9a-fA-F]{6}$/;
+    var pal = null;
+    if (s.palette && typeof s.palette === "object") {
+      pal = {};
+      ["bg1", "bg2", "accent", "fg"].forEach(function (k) { if (hex.test(s.palette[k])) pal[k] = s.palette[k]; });
+      if (!Object.keys(pal).length) pal = null;
+    }
+    var grade = {};
+    if (s.grade && typeof s.grade === "object") {
+      ["warm", "teal", "desat", "vignette", "grain", "letterbox", "leak"].forEach(function (k) {
+        if (s.grade[k] != null) grade[k] = Math.min(1, Math.max(0, Number(s.grade[k]) || 0));
+      });
+    }
+    var orn = ["none", "arabesque", "corners", "filmstrip", "scanlines", "neon", "rules"];
+    return {
+      id: String(s.id || "").slice(0, 80),
+      name: String(s.name || "").slice(0, 60),
+      intensity: s.intensity == null ? 1 : Math.min(1, Math.max(0, Number(s.intensity) || 0)),
+      palette: pal,
+      grade: grade,
+      ornament: orn.indexOf(s.ornament) !== -1 ? s.ornament : "none"
+    };
+  }
+
   // Keeps only the fields a saved project needs; drops anything else from older or foreign files.
   QR.cleanProject = function (raw) {
     if (!raw || typeof raw !== "object" || !Array.isArray(raw.scenes)) return null;
@@ -362,8 +393,11 @@
       ["id", "layout", "title", "subtitle", "body", "number", "bgType", "bg1", "bg2", "mediaId", "anim", "transition", "caption", "motion", "lower"]
         .forEach(function (k) { if (typeof s[k] === "string") clean[k] = s[k].slice(0, 2000); });
       clean.duration = Math.min(60, Math.max(0.5, Number(s.duration) || 3));
+      // Intro and outro markers added by the style engine. Anything else is dropped.
+      if (s.auto === "intro" || s.auto === "outro") clean.auto = s.auto;
       return clean;
     });
+    base.style = cleanProjectStyle(raw.style);
     if (raw.music && typeof raw.music === "object") {
       base.music = { mediaId: String(raw.music.mediaId || ""), volume: Math.min(1, Math.max(0, Number(raw.music.volume) || 0.5)), loop: raw.music.loop !== false };
     }
